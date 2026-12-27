@@ -1,0 +1,9 @@
+<?php
+
+define( 'ABSPATH', __DIR__ . '/' );
+define( 'WP_CONTENT_DIR', __DIR__ . '/wp-content' );
+define( 'PWAI_VERSION', '3.0.0' );
+define( 'PWAI_FILE', __FILE__ );
+define( 'PWAI_PATH', __DIR__ . '/../' );
+define( 'PWAI_URL', 'https://example.com/wp-content/plugins/presswow-ai/' );
+define( 'PWAI_BASENAME', 'presswow-ai/presswow-ai.php' );

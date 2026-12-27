@@ -1,0 +1,191 @@
+/**
+ * PressWOW AI Admin Styles
+ *
+ * @package PressWOW\AI
+ */
+
+.pwai-settings .pwai-tab-content {
+	padding-top: 15px;
+}
+
+.pwai-settings .pwai-tab-panel > h2:first-child {
+	margin-top: 0;
+}
+
+.pwai-ai-selection {
+	margin-bottom: 20px;
+}
+
+.pwai-ai-selection select {
+	min-width: 280px;
+}
+
+/* Per-language sections */
+.pwai-lang-section {
+	margin: 0 0 24px;
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-radius: var(--wpds-border-radius-md);
+	background: var(--wpds-color-background-surface-neutral-strong);
+	overflow: hidden;
+}
+
+.pwai-lang-section .postbox-header {
+	padding: var(--wpds-dimension-padding-md) var(--wpds-dimension-padding-lg);
+	border-bottom: 1px solid var(--wpds-color-stroke-surface-neutral-weak);
+}
+
+.pwai-lang-section__heading {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* Context field within a language section */
+.pwai-lang-field {
+	margin-bottom: 16px;
+}
+
+.pwai-lang-field:last-of-type {
+	margin-bottom: 0;
+}
+
+.pwai-lang-field__label {
+	display: block;
+	margin-bottom: 4px;
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.pwai-lang-field__textarea {
+	width: 100%;
+	font-size: 13px;
+}
+
+/* URL list within a language section */
+.pwai-url-row {
+	margin-bottom: 8px;
+}
+
+.pwai-url-row__inputs {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.pwai-url-row__inputs input[type="url"] {
+	flex: 1;
+}
+
+.pwai-url-remove {
+	flex-shrink: 0;
+}
+
+/* URL status badges */
+.pwai-url-row__inputs .pwai-url-status,
+.pwai-url-status {
+	flex-shrink: 0;
+	margin: 0;
+	padding: 6px var(--wpds-dimension-padding-md);
+	min-height: 40px;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	border-radius: var(--wpds-border-radius-sm);
+	white-space: nowrap;
+}
+
+.pwai-url-status p {
+	margin: 0;
+}
+
+/* Expandable content preview */
+.pwai-url-preview {
+	margin: var(--wpds-dimension-gap-xs) 0 0;
+}
+
+.pwai-url-preview__toggle {
+	font-size: 12px;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.pwai-url-preview__text {
+	width: 100%;
+	margin-top: var(--wpds-dimension-gap-xs);
+	font-size: 12px;
+	font-family: monospace;
+	border-radius: var(--wpds-border-radius-md);
+	resize: vertical;
+}
+
+.pwai-url-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--wpds-dimension-gap-sm);
+	margin: var(--wpds-dimension-gap-md) 0 0;
+}
+
+.pwai-url-add,
+.pwai-fetch-all-btn {
+	margin: 0;
+}
+
+/* Generate buttons */
+.pwai-generate-btn {
+	margin-top: var(--wpds-dimension-gap-sm) !important;
+}
+
+.pwai-generate-btn:disabled {
+	opacity: 0.6;
+	cursor: wait;
+}
+
+/* Generate All wrapper */
+.pwai-generate-all-wrap {
+	margin-top: var(--wpds-dimension-gap-md);
+	padding-top: var(--wpds-dimension-padding-md);
+	border-top: 1px solid var(--wpds-color-stroke-surface-neutral-weak);
+}
+
+/* Undo notice (inline, after generate button) */
+.pwai-undo-notice {
+	display: inline-block;
+	margin-left: 8px;
+	font-style: italic;
+}
+
+.pwai-undo-link {
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+/* Bulk undo notice */
+.pwai-bulk-undo {
+	margin: 12px 0;
+}
+
+/* Progress indicator */
+.pwai-progress {
+	margin-top: 10px;
+}
+
+.pwai-progress__bar {
+	height: 4px;
+	background: rgba(var(--wp-admin-theme-color--rgb, 56, 88, 233), 0.12);
+	border-radius: var(--wpds-border-radius-sm);
+	overflow: hidden;
+}
+
+.pwai-progress__fill {
+	height: 100%;
+	width: 0;
+	background: var(--wp-admin-theme-color, #3858e9);
+	border-radius: var(--wpds-border-radius-sm);
+}
+
+.pwai-progress__status {
+	margin-top: 6px;
+	font-size: 13px;
+	font-style: italic;
+}

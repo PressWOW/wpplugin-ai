@@ -1,0 +1,51 @@
+/**
+ * PressWOW AI — Gutenberg field button styles.
+ *
+ * @package PressWOW\AI
+ */
+
+.pwai-gutenberg-btn-wrap {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--wpds-dimension-gap-xs);
+	margin-top: 0;
+}
+
+.pwai-gutenberg-btn.components-button {
+	min-width: 32px;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	justify-content: center;
+	border-radius: var(--wpds-border-radius-md);
+	flex-shrink: 0;
+}
+
+.pwai-gutenberg-btn.components-button:disabled {
+	cursor: not-allowed;
+}
+
+.pwai-gutenberg-btn.components-button svg {
+	fill: currentcolor;
+}
+
+@keyframes pwai-spin {
+
+	from {
+		transform: rotate(0deg);
+	}
+
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.pwai-gutenberg-btn__spinner {
+	animation: pwai-spin 0.8s linear infinite;
+}
+
+.pwai-gutenberg-btn__error {
+	flex-basis: 100%;
+	margin: 0;
+}

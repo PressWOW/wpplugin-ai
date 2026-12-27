@@ -1,0 +1,103 @@
+/**
+ * PressWOW AI Field Button Styles
+ *
+ * @package PressWOW\AI
+ */
+
+/* Field button — compact icon-only trigger */
+.wp-core-ui .button.pwai-field-btn,
+.pwai-field-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	min-width: 32px;
+	height: 32px;
+	min-height: 32px;
+	padding: 0;
+	line-height: 1;
+	border-radius: var(--wpds-border-radius-md);
+	margin-left: var(--wpds-dimension-gap-xs);
+	vertical-align: middle;
+	flex-shrink: 0;
+	cursor: pointer;
+}
+
+.pwai-field-btn:disabled {
+	cursor: not-allowed;
+	opacity: 0.6;
+}
+
+/* Dashicon sizing inside button */
+.wp-core-ui .button.pwai-field-btn .dashicons,
+.pwai-field-btn .dashicons {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 16px;
+	width: 16px;
+	height: 16px;
+	line-height: 16px;
+	margin: 0;
+	vertical-align: middle;
+}
+
+/* Spin animation for loading state */
+@keyframes pwai-spin {
+
+	from {
+		transform: rotate(0deg);
+	}
+
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.pwai-field-btn--spinning {
+	animation: pwai-spin 1s linear infinite;
+}
+
+/* Inline error message after button */
+.pwai-field-btn-error {
+	display: inline-block;
+	margin-left: 8px;
+	margin-top: 0;
+	margin-bottom: 0;
+}
+
+/* Quick Edit wrapper and hidden clone template */
+.inline-edit-row span.input-text-wrap:has(.pwai-quick-edit-btn-wrap) {
+	display: flex;
+	align-items: center;
+	gap: var(--wpds-dimension-gap-xs);
+}
+
+.inline-edit-row span.input-text-wrap:has(.pwai-quick-edit-btn-wrap) input[name="post_title"] {
+	flex: 1 1 auto;
+	min-width: 0;
+	width: auto;
+}
+
+.pwai-quick-edit-btn-wrap {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	margin-left: var(--wpds-dimension-gap-xs);
+}
+
+.inline-edit-row .pwai-quick-edit-btn-wrap {
+	margin-left: 0;
+}
+
+.inline-edit-row .pwai-quick-edit-btn-wrap .button.pwai-field-btn {
+	width: 32px;
+	min-width: 32px;
+	height: 32px;
+	min-height: 32px;
+	margin-left: 0;
+}
+
+.pwai-quick-edit-template {
+	display: none;
+}
