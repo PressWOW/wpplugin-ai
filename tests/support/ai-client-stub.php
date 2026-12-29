@@ -20,43 +20,30 @@ namespace PressWOW\AI\Services {
 namespace {
 	final class Pwai_Test_AI_Prompt_Builder {
 
-		/**
-		 * Whether wp_supports_ai() should report support in integration tests.
-		 */
 		public static bool $supported = true;
 
-		/**
-		 * Queued provider responses.
-		 *
-		 * @var array<int, string|\WP_Error>
-		 */
+		/** @var array<int, string|\WP_Error> */
 		public static array $responses = array();
 
-		/**
-		 * Captured provider calls.
-		 *
-		 * @var array<int, array<string, mixed>>
-		 */
+		/** @var array<int, array<string, mixed>> */
 		public static array $calls = array();
 
-		private string $system_prompt   = '';
-		private int $max_tokens         = 4096;
-		private ?float $temperature     = null;
-		private ?float $top_p           = null;
-		private ?int $top_k             = null;
+		private string $system_prompt    = '';
+		private int $max_tokens          = 4096;
+		private ?float $temperature      = null;
+		private ?float $top_p            = null;
+		private ?int $top_k              = null;
 		private bool $temperature_called = false;
 		private bool $top_p_called       = false;
 		private bool $top_k_called       = false;
 		private mixed $request_options   = null;
+		private string $provider         = '';
+		private string $model            = '';
 
-		/**
-		 * @var array<int, array{data: string, mime_type: string}>
-		 */
+		/** @var array<int, array{data: string, mime_type: string}> */
 		private array $files = array();
 
-		public function __construct(
-			private readonly string $user_content,
-		) {}
+		public function __construct( private readonly string $user_content ) {}
 
 		public static function reset(): void {
 			self::$supported = true;
@@ -79,34 +66,44 @@ namespace {
 
 		public function using_system_instruction( string $system_prompt ): self {
 			$this->system_prompt = $system_prompt;
-
 			return $this;
 		}
 
 		public function using_max_tokens( int $max_tokens ): self {
 			$this->max_tokens = $max_tokens;
-
 			return $this;
 		}
 
 		public function using_temperature( float $temperature ): self {
 			$this->temperature        = $temperature;
 			$this->temperature_called = true;
-
 			return $this;
 		}
 
 		public function using_top_p( float $top_p ): self {
 			$this->top_p        = $top_p;
 			$this->top_p_called = true;
-
 			return $this;
 		}
 
 		public function using_top_k( int $top_k ): self {
 			$this->top_k        = $top_k;
 			$this->top_k_called = true;
+			return $this;
+		}
 
+		public function using_provider( string $provider ): self {
+			$this->provider = $provider;
+			return $this;
+		}
+
+		public function using_model( object $model ): self {
+			if ( method_exists( $model, 'providerMetadata' ) && method_exists( $model->providerMetadata(), 'getId' ) ) {
+				$this->provider = (string) $model->providerMetadata()->getId();
+			}
+			if ( method_exists( $model, 'metadata' ) && method_exists( $model->metadata(), 'getId' ) ) {
+				$this->model = (string) $model->metadata()->getId();
+			}
 			return $this;
 		}
 
@@ -116,21 +113,16 @@ namespace {
 
 		public function using_request_options( mixed $options ): self {
 			$this->request_options = $options;
-
 			return $this;
 		}
 
 		public function with_file( string $data, string $mime_type ): self {
-			$this->files[] = array(
-				'data'      => $data,
-				'mime_type' => $mime_type,
-			);
-
+			$this->files[] = array( 'data' => $data, 'mime_type' => $mime_type );
 			return $this;
 		}
 
 		public function is_supported_for_text_generation(): bool {
-			return true;
+			return self::$supported;
 		}
 
 		public function generate_text(): string|\WP_Error {
@@ -145,6 +137,8 @@ namespace {
 				'top_p_called'       => $this->top_p_called,
 				'top_k_called'       => $this->top_k_called,
 				'request_options'    => $this->request_options,
+				'provider'           => $this->provider,
+				'model'              => $this->model,
 				'files'              => $this->files,
 			);
 

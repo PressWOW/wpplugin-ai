@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and extract a structured overview of what this company or entity offers.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and extract a structured overview of what this company or entity offers.
 
 Deliver an offerings profile using this structure:
 

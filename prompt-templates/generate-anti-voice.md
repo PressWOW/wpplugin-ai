@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and define what this brand should never sound like. Be specific to this brand - not generic writing advice.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and define what this brand should never sound like. Be specific to this brand - not generic writing advice.
 
 Deliver a short violations guide using this structure:
 

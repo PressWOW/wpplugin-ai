@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and identify who this website represents - the person, brand, or organization that benefits when a visitor takes action.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and identify who this website represents - the person, brand, or organization that benefits when a visitor takes action.
 
 Deliver a compact identity profile using this structure:
 

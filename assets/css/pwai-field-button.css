@@ -4,7 +4,6 @@
  * @package PressWOW\AI
  */
 
-/* Field button — compact icon-only trigger */
 .wp-core-ui .button.pwai-field-btn,
 .pwai-field-btn {
 	display: inline-flex;
@@ -28,7 +27,6 @@
 	opacity: 0.6;
 }
 
-/* Dashicon sizing inside button */
 .wp-core-ui .button.pwai-field-btn .dashicons,
 .pwai-field-btn .dashicons {
 	display: inline-flex;
@@ -42,7 +40,6 @@
 	vertical-align: middle;
 }
 
-/* Spin animation for loading state */
 @keyframes pwai-spin {
 
 	from {
@@ -58,15 +55,11 @@
 	animation: pwai-spin 1s linear infinite;
 }
 
-/* Inline error message after button */
 .pwai-field-btn-error {
 	display: inline-block;
-	margin-left: 8px;
-	margin-top: 0;
-	margin-bottom: 0;
+	margin: 0 0 0 8px;
 }
 
-/* Quick Edit wrapper and hidden clone template */
 .inline-edit-row span.input-text-wrap:has(.pwai-quick-edit-btn-wrap) {
 	display: flex;
 	align-items: center;
@@ -86,15 +79,8 @@
 	margin-left: var(--wpds-dimension-gap-xs);
 }
 
-.inline-edit-row .pwai-quick-edit-btn-wrap {
-	margin-left: 0;
-}
-
+.inline-edit-row .pwai-quick-edit-btn-wrap,
 .inline-edit-row .pwai-quick-edit-btn-wrap .button.pwai-field-btn {
-	width: 32px;
-	min-width: 32px;
-	height: 32px;
-	min-height: 32px;
 	margin-left: 0;
 }
 

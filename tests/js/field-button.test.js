@@ -1,9 +1,10 @@
 const {
-	createAjaxRequest,
+	cleanupScriptControllers,
+	createDeferredFetch,
 	flushPromises,
 	loadPluginScript,
-	setupJQuery,
 } = require( './script-loader' );
+
 jest.mock(
 	'@wordpress/api-fetch',
 	() => ( {
@@ -56,26 +57,25 @@ jest.mock( '@wordpress/element', () => {
 	};
 } );
 
-describe( 'PressWOW AI field button', () => {
-	let $;
-
+describe( 'PressWOW AI field button (vanilla ES + Gutenberg)', () => {
 	beforeEach( () => {
 		jest.useFakeTimers();
-		$ = setupJQuery();
 		document.body.innerHTML = `
-			<textarea id="target"></textarea>
-			<button
-				type="button"
-				class="pwai-field-btn"
-				data-pwai-post-id="42"
-				data-pwai-prompt="Write an excerpt"
-				data-pwai-template=""
-				data-pwai-template-path=""
-				data-pwai-target="#target"
-				data-pwai-image="0"
-			>
-				<span class="dashicons dashicons-star-filled" aria-hidden="true"></span>
-			</button>
+			<div id="field-wrapper">
+				<textarea id="target"></textarea>
+				<button
+					type="button"
+					class="pwai-field-btn"
+					data-pwai-post-id="42"
+					data-pwai-prompt="Write an excerpt"
+					data-pwai-template=""
+					data-pwai-template-path=""
+					data-pwai-target="#target"
+					data-pwai-image="0"
+				>
+					<span class="dashicons dashicons-star-filled" aria-hidden="true"></span>
+				</button>
+			</div>
 		`;
 		window.pwaiFieldButton = {
 			restUrl: '/wp-json/pwai/v1/',
@@ -87,39 +87,44 @@ describe( 'PressWOW AI field button', () => {
 	} );
 
 	afterEach( () => {
-		$( document ).off();
+		cleanupScriptControllers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();
 		delete window.pwaiFieldButton;
-		delete global.jQuery;
-		delete global.$;
-		delete window.jQuery;
-		delete window.$;
+		delete window.inlineEditPost;
+		delete global.fetch;
 		document.body.innerHTML = '';
 	} );
 
-	it( 'posts field generation payload and writes the generated value to the target field', async () => {
-		const ajax = createAjaxRequest();
-		const changeHandler = jest.fn();
-		const blurHandler = jest.fn();
-
-		jest.spyOn( $, 'ajax' ).mockReturnValue( ajax.chain );
+	it( 'posts field generation via fetch and dispatches native bubbling input, change, and blur events', async () => {
+		const deferred = createDeferredFetch();
 		loadPluginScript( 'assets/js/pwai-field-button.js' );
-		await flushPromises();
 
-		$( '#target' ).on( 'change', changeHandler );
-		$( '#target' ).on( 'blur', blurHandler );
-		$( '.pwai-field-btn' ).trigger( 'click' );
+		const wrapper = document.getElementById( 'field-wrapper' );
+		const target = document.getElementById( 'target' );
+		const button = document.querySelector( '.pwai-field-btn' );
+		const icon = document.querySelector( '.dashicons' );
 
-		expect( $.ajax ).toHaveBeenCalledWith(
+		const targetEvents = [];
+		const bubbledEvents = [];
+		for ( const type of [ 'input', 'change', 'blur' ] ) {
+			target.addEventListener( type, ( event ) =>
+				targetEvents.push( { type, bubbles: event.bubbles } )
+			);
+			wrapper.addEventListener( type, () => bubbledEvents.push( type ) );
+		}
+
+		button.click();
+
+		expect( deferred.fetchMock ).toHaveBeenCalledWith(
+			'/wp-json/pwai/v1/field-generate',
 			expect.objectContaining( {
-				url: '/wp-json/pwai/v1/field-generate',
 				method: 'POST',
 				headers: expect.objectContaining( {
 					'X-WP-Nonce': 'nonce-value',
 					'Content-Type': 'application/json',
 				} ),
-				data: JSON.stringify( {
+				body: JSON.stringify( {
 					post_id: 42,
 					prompt: 'Write an excerpt',
 					template: '',
@@ -128,74 +133,112 @@ describe( 'PressWOW AI field button', () => {
 				} ),
 			} )
 		);
-		expect( $( '.pwai-field-btn' ).prop( 'disabled' ) ).toBe( true );
-		expect( $( '.dashicons' ).hasClass( 'dashicons-star-filled' ) ).toBe(
+		expect( button.disabled ).toBe( true );
+		expect( icon.classList.contains( 'dashicons-star-filled' ) ).toBe(
 			false
 		);
-		expect( $( '.dashicons' ).hasClass( 'dashicons-update' ) ).toBe( true );
-		expect( $( '.dashicons' ).hasClass( 'pwai-field-btn--spinning' ) ).toBe(
+		expect( icon.classList.contains( 'dashicons-update' ) ).toBe( true );
+		expect( icon.classList.contains( 'pwai-field-btn--spinning' ) ).toBe(
 			true
 		);
 
-		ajax.resolve( { value: 'Generated excerpt' } );
+		deferred.resolveJson( { value: 'Generated excerpt' } );
+		await flushPromises();
 
-		expect( $( '#target' ).val() ).toBe( 'Generated excerpt' );
-		expect( changeHandler ).toHaveBeenCalledTimes( 1 );
-		expect( blurHandler ).toHaveBeenCalledTimes( 1 );
-		expect( $( '.pwai-field-btn' ).prop( 'disabled' ) ).toBe( false );
-		expect( $( '.dashicons' ).hasClass( 'dashicons-star-filled' ) ).toBe(
+		expect( target.value ).toBe( 'Generated excerpt' );
+		expect( targetEvents ).toEqual( [
+			{ type: 'input', bubbles: true },
+			{ type: 'change', bubbles: true },
+			{ type: 'blur', bubbles: true },
+		] );
+		expect( bubbledEvents ).toEqual( [ 'input', 'change', 'blur' ] );
+		expect( button.disabled ).toBe( false );
+		expect( icon.classList.contains( 'dashicons-star-filled' ) ).toBe(
 			true
 		);
-		expect( $( '.dashicons' ).hasClass( 'dashicons-update' ) ).toBe(
-			false
-		);
-		expect( $( '.dashicons' ).hasClass( 'pwai-field-btn--spinning' ) ).toBe(
-			false
-		);
-		expect( $( '.dashicons' ).hasClass( 'dashicons-admin-generic' ) ).toBe(
+		expect( icon.classList.contains( 'dashicons-update' ) ).toBe( false );
+		expect( icon.classList.contains( 'pwai-field-btn--spinning' ) ).toBe(
 			false
 		);
 	} );
 
-	it( 'shows provider debug details on failed generation requests', async () => {
-		const ajax = createAjaxRequest();
-
-		jest.spyOn( $, 'ajax' ).mockReturnValue( ajax.chain );
+	it( 'shows provider debug details on failed generation requests and clears after 5s', async () => {
+		const deferred = createDeferredFetch();
 		loadPluginScript( 'assets/js/pwai-field-button.js' );
-		await flushPromises();
 
-		$( '.pwai-field-btn' ).trigger( 'click' );
-		ajax.reject( {
-			responseJSON: {
+		const button = document.querySelector( '.pwai-field-btn' );
+		const icon = document.querySelector( '.dashicons' );
+
+		button.click();
+		deferred.resolveJson(
+			{
 				message: 'Provider unavailable',
 				data: {
 					debug_summary: 'stage: provider_request, status: 503',
 				},
 			},
-			statusText: 'Service Unavailable',
-		} );
+			{ ok: false, status: 503, statusText: 'Service Unavailable' }
+		);
+		await flushPromises();
 
-		expect( $( '.pwai-field-btn-error' ).text() ).toBe(
+		const errorEl = document.querySelector( '.pwai-field-btn-error' );
+		expect( errorEl ).not.toBeNull();
+		expect( errorEl.textContent ).toBe(
 			'Generation failed: Provider unavailable (stage: provider_request, status: 503)'
 		);
-		const errorClasses = $( '.pwai-field-btn-error' ).attr( 'class' );
-		expect( errorClasses ).toContain( 'notice' );
-		expect( errorClasses ).toContain( 'notice-error' );
-		expect( errorClasses ).toContain( 'inline' );
-		expect( $( '.pwai-field-btn-error' ).attr( 'role' ) ).toBe( 'alert' );
-		expect( $( '.pwai-field-btn' ).prop( 'disabled' ) ).toBe( false );
-		expect( $( '.dashicons' ).hasClass( 'dashicons-star-filled' ) ).toBe(
+		expect( errorEl.classList.contains( 'notice' ) ).toBe( true );
+		expect( errorEl.classList.contains( 'notice-error' ) ).toBe( true );
+		expect( errorEl.classList.contains( 'inline' ) ).toBe( true );
+		expect( errorEl.getAttribute( 'role' ) ).toBe( 'alert' );
+		expect( button.disabled ).toBe( false );
+		expect( icon.classList.contains( 'dashicons-star-filled' ) ).toBe(
 			true
-		);
-		expect( $( '.dashicons' ).hasClass( 'dashicons-update' ) ).toBe(
-			false
 		);
 
 		jest.advanceTimersByTime( 5000 );
-		expect( $( '.pwai-field-btn-error' ) ).toHaveLength( 0 );
+		expect( document.querySelector( '.pwai-field-btn-error' ) ).toBeNull();
 	} );
 
-	it( 'renders a Gutenberg error notice when editor generation fails', async () => {
+	it( 'clones the Quick Edit button template once and resolves object or numeric post IDs on inlineEditPost.edit', () => {
+		document.body.innerHTML = `
+			<div id="pwai-quick-edit-button-template" hidden>
+				<button type="button" class="pwai-field-btn" data-pwai-post-id="0"></button>
+			</div>
+			<table><tbody>
+				<tr id="edit-77"><td><input name="post_title" value="Hello" /></td></tr>
+			</tbody></table>
+		`;
+		const origEdit = jest.fn();
+		const getId = jest.fn( () => 77 );
+		window.inlineEditPost = { edit: origEdit, getId };
+
+		loadPluginScript( 'assets/js/pwai-field-button.js' );
+
+		const triggerEl = document.createElement( 'button' );
+		window.inlineEditPost.edit( triggerEl );
+		window.inlineEditPost.edit( 77 );
+
+		expect( origEdit ).toHaveBeenCalledTimes( 2 );
+		expect( getId ).toHaveBeenCalledWith( triggerEl );
+		const buttons = document.querySelectorAll( '#edit-77 .pwai-field-btn' );
+		expect( buttons ).toHaveLength( 1 );
+		expect( buttons[ 0 ].getAttribute( 'data-pwai-post-id' ) ).toBe( '77' );
+	} );
+
+	it( 'does not bind generation controls when REST configuration is missing', () => {
+		window.pwaiFieldButton = { i18n: { error: 'Generation failed: ' } };
+		const deferred = createDeferredFetch();
+
+		loadPluginScript( 'assets/js/pwai-field-button.js' );
+
+		const button = document.querySelector( '.pwai-field-btn' );
+		button.click();
+
+		expect( deferred.fetchMock ).not.toHaveBeenCalled();
+		expect( button.disabled ).toBe( false );
+	} );
+
+	it( 'renders a Gutenberg error notice on failure and calls onGenerated on success', async () => {
 		const apiFetch = require( '@wordpress/api-fetch' ).default;
 		const { act, createElement } = require( 'react' );
 		const { createRoot } = require( 'react-dom/client' );
@@ -203,7 +246,6 @@ describe( 'PressWOW AI field button', () => {
 		const container = document.createElement( 'div' );
 		global.IS_REACT_ACT_ENVIRONMENT = true;
 		document.body.appendChild( container );
-		apiFetch.mockRejectedValueOnce( new Error( 'Provider unavailable' ) );
 
 		require( '../../src/js/gutenberg/index.js' );
 		const root = createRoot( container );
@@ -218,6 +260,7 @@ describe( 'PressWOW AI field button', () => {
 			);
 		} );
 
+		apiFetch.mockRejectedValueOnce( new Error( 'Provider unavailable' ) );
 		await act( async () => {
 			container.querySelector( 'button' ).click();
 			await Promise.resolve();
@@ -230,7 +273,7 @@ describe( 'PressWOW AI field button', () => {
 			data: {
 				post_id: 42,
 				prompt: 'Write an excerpt',
-				template_path: undefined,
+				template_path: '',
 			},
 		} );
 		expect( notice.textContent ).toBe( 'Provider unavailable' );
@@ -238,23 +281,15 @@ describe( 'PressWOW AI field button', () => {
 		expect( notice.dataset.dismissible ).toBe( 'false' );
 		expect( onGenerated ).not.toHaveBeenCalled();
 
+		apiFetch.mockResolvedValueOnce( { value: 'Generated Gutenberg text' } );
+		await act( async () => {
+			container.querySelector( 'button' ).click();
+			await Promise.resolve();
+		} );
+		expect( onGenerated ).toHaveBeenCalledWith(
+			'Generated Gutenberg text'
+		);
+
 		act( () => root.unmount() );
-	} );
-
-	it( 'does not bind generation controls when REST configuration is missing', async () => {
-		window.pwaiFieldButton = {
-			i18n: {
-				error: 'Generation failed: ',
-			},
-		};
-		const ajaxSpy = jest.spyOn( $, 'ajax' );
-
-		loadPluginScript( 'assets/js/pwai-field-button.js' );
-		await flushPromises();
-
-		$( '.pwai-field-btn' ).trigger( 'click' );
-
-		expect( ajaxSpy ).not.toHaveBeenCalled();
-		expect( $( '.pwai-field-btn' ).prop( 'disabled' ) ).toBe( false );
 	} );
 } );

@@ -1,8 +1,11 @@
 ---
 parent: generate-default
 ---
-
 %prompt%
+
+<website_content>
+%url_content%
+</website_content>
 
 # Rules for your output
 - Write everything as direct instructions, not observations or analysis.

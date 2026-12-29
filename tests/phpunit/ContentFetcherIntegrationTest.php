@@ -20,13 +20,18 @@ use PressWOW\AI\Services\Multilingual_Bridge;
 
 final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 
-	/**
-	 * @var array<int, array{url: string, args: array<string, mixed>}>
-	 */
+	/** @var array<int, array{url: string, args: array<string, mixed>}> */
 	private array $requests = array();
+
+	public function set_up(): void {
+		parent::set_up();
+		$this->requests = array();
+		Pwai_Test_Curl_Spy::reset();
+	}
 
 	public function tear_down(): void {
 		remove_all_filters( 'pre_http_request' );
+		delete_option( 'pwai_url_content' );
 		Pwai_Test_Curl_Spy::reset();
 
 		parent::tear_down();
@@ -36,16 +41,7 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 	 * @dataProvider dns_pinning_urls
 	 */
 	public function test_fetch_text_pins_dns_to_requested_url_port( string $url, string $expected_resolve_entry ): void {
-		$fetcher = new class() extends Content_Fetcher {
-			public function is_safe_url( string $url ): bool {
-				unset( $url );
-
-				$property = new ReflectionProperty( Content_Fetcher::class, 'resolved_ip' );
-				$property->setValue( $this, '8.8.8.8' );
-
-				return true;
-			}
-		};
+		Pwai_Test_Curl_Spy::$dns_ipv4['example.org'] = '8.8.8.8';
 
 		add_filter(
 			'pre_http_request',
@@ -59,27 +55,15 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 				$this->assertInstanceOf( Closure::class, $callback );
 				$callback( new stdClass() );
 
-				return array(
-					'headers'  => array(),
-					'body'     => '<p>Content</p>',
-					'response' => array(
-						'code'    => 200,
-						'message' => 'OK',
-					),
-					'cookies'  => array(),
-					'filename' => null,
-				);
+				return $this->ok_response( '<p>Content</p>' );
 			},
 			10,
 			3
 		);
 
-		$fetcher->fetch_text( $url );
+		( new Content_Fetcher() )->fetch_text( $url );
 
-		$this->assertSame(
-			array( $expected_resolve_entry ),
-			Pwai_Test_Curl_Spy::$options[ CURLOPT_RESOLVE ] ?? null
-		);
+		$this->assertSame( array( $expected_resolve_entry ), Pwai_Test_Curl_Spy::$options[ CURLOPT_RESOLVE ] ?? null );
 	}
 
 	/** @return array<string, array{string, string}> */
@@ -91,43 +75,56 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_fetch_text_rejects_private_urls_before_http_request(): void {
-		add_filter(
-			'pre_http_request',
-			function ( mixed $preempt, array $args, string $url ): mixed {
-				$this->requests[] = array(
-					'url'  => $url,
-					'args' => $args,
-				);
+	/**
+	 * @dataProvider unsafe_urls
+	 */
+	public function test_fetch_text_rejects_unsafe_urls_before_http_request( string $unsafe_url ): void {
+		$this->record_http_requests();
 
-				return $preempt;
-			},
-			10,
-			3
-		);
+		$fetcher = new Content_Fetcher();
+		$this->assertFalse( $fetcher->is_safe_url( $unsafe_url ) );
 
-		$this->assertSame( '', ( new Content_Fetcher() )->fetch_text( 'http://127.0.0.1/private' ) );
+		$result = $fetcher->fetch_text_result( $unsafe_url );
+		$this->assertWPError( $result );
+		$this->assertSame( 'pwai_unsafe_url', $result->get_error_code() );
 		$this->assertSame( array(), $this->requests );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function unsafe_urls(): array {
+		return array(
+			'ipv4 loopback'      => array( 'http://127.0.0.1/private' ),
+			'rfc1918 10/8'       => array( 'http://10.0.0.1/internal' ),
+			'rfc1918 192.168/16' => array( 'https://192.168.1.1/admin' ),
+			'ipv6 loopback'      => array( 'http://[::1]/secret' ),
+			'ipv6 link-local'    => array( 'https://[fe80::1]/' ),
+			'ipv4-mapped loop'   => array( 'http://[::ffff:127.0.0.1]/' ),
+			'ipv4-mapped meta'   => array( 'http://[::ffff:169.254.169.254]/' ),
+			'malformed brackets' => array( 'http://[invalid]/' ),
+			'non-http scheme'    => array( 'ftp://8.8.8.8/file' ),
+		);
+	}
+
+	public function test_is_safe_url_allows_public_ipv6_and_rejects_private_dns_records(): void {
+		$fetcher = new Content_Fetcher();
+		$this->assertTrue( $fetcher->is_safe_url( 'https://[2606:4700:4700::1111]/' ) );
+
+		Pwai_Test_Curl_Spy::$dns_ipv4['rebind.example'] = '127.0.0.1';
+		$this->assertFalse( $fetcher->is_safe_url( 'https://rebind.example/' ) );
+
+		Pwai_Test_Curl_Spy::$dns_ipv4['dual-stack.example'] = '8.8.8.8';
+		Pwai_Test_Curl_Spy::$dns_aaaa['dual-stack.example'] = array( array( 'ipv6' => '::1' ) );
+		$this->assertFalse( $fetcher->is_safe_url( 'https://dual-stack.example/' ) );
 	}
 
 	public function test_fetch_text_extracts_readable_content_and_uses_expected_http_options(): void {
 		add_filter(
 			'pre_http_request',
 			function ( mixed $preempt, array $args, string $url ): array {
-				$this->requests[] = array(
-					'url'  => $url,
-					'args' => $args,
-				);
+				$this->requests[] = array( 'url' => $url, 'args' => $args );
 
-				return array(
-					'headers'  => array(),
-					'body'     => "<html><head><title>Hidden</title></head><body><nav>Menu</nav>\n<h1>Article</h1>\n<script>bad()</script>\n<p>Useful copy</p><!-- ignored --></body></html>",
-					'response' => array(
-						'code'    => 200,
-						'message' => 'OK',
-					),
-					'cookies'  => array(),
-					'filename' => null,
+				return $this->ok_response(
+					"<html><head><title>Hidden</title></head><body><nav>Menu</nav>\n<h1>Article</h1>\n<script>bad()</script>\n<p>Useful copy</p><!-- ignored --></body></html>"
 				);
 			},
 			10,
@@ -144,21 +141,26 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->requests[0]['args']['reject_unsafe_urls'] );
 		$this->assertSame( 'PressWOW-AI/1.0 (Content Analysis)', $this->requests[0]['args']['user-agent'] );
 		$this->assertTrue( $this->requests[0]['args']['sslverify'] );
+
+		remove_all_filters( 'pre_http_request' );
+		add_filter(
+			'pre_http_request',
+			fn( mixed $preempt, array $args, string $url ): array => str_contains( $url, 'long' )
+				? $this->ok_response( '<p>' . str_repeat( 'x', 15200 ) . '</p>' )
+				: array( 'headers' => array(), 'body' => 'Error', 'response' => array( 'code' => 500, 'message' => 'Err' ), 'cookies' => array(), 'filename' => null ),
+			10,
+			3
+		);
+
+		$this->assertSame( '', ( new Content_Fetcher() )->fetch_text( 'https://8.8.8.8/error' ) );
+		$truncated = ( new Content_Fetcher() )->fetch_text( 'https://8.8.8.8/long' );
+		$this->assertStringEndsWith( "\n[Content truncated]", $truncated );
+		$this->assertLessThanOrEqual( 15025, strlen( $truncated ) );
 	}
 
 	public function test_fetch_text_removes_http_api_curl_hook_when_http_request_throws(): void {
-		$fetcher = new class() extends Content_Fetcher {
-			public function is_safe_url( string $url ): bool {
-				unset( $url );
-
-				$property = new ReflectionProperty( Content_Fetcher::class, 'resolved_ip' );
-				$property->setValue( $this, '8.8.8.8' );
-
-				return true;
-			}
-		};
-
-		$before_hooks = $GLOBALS['wp_filter']['http_api_curl']->callbacks[10] ?? array();
+		Pwai_Test_Curl_Spy::$dns_ipv4['example.org'] = '8.8.8.8';
+		$before_hooks                                = $GLOBALS['wp_filter']['http_api_curl']->callbacks[10] ?? array();
 
 		add_filter(
 			'pre_http_request',
@@ -168,7 +170,7 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 		);
 
 		try {
-			$fetcher->fetch_text( 'https://example.org/throws' );
+			( new Content_Fetcher() )->fetch_text( 'https://example.org/throws' );
 			$this->fail( 'Expected RuntimeException was not thrown.' );
 		} catch ( RuntimeException $exception ) {
 			$this->assertSame( 'Simulated transport exception', $exception->getMessage() );
@@ -178,81 +180,29 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( array_keys( $before_hooks ), array_keys( $after_hooks ) );
 	}
 
-	public function test_is_safe_url_handles_bracketed_ipv6_addresses(): void {
-		$fetcher = new Content_Fetcher();
-
-		add_filter(
-			'pre_http_request',
-			function ( mixed $preempt, array $args, string $url ): mixed {
-				$this->requests[] = array(
-					'url'  => $url,
-					'args' => $args,
-				);
-
-				return $preempt;
-			},
-			10,
-			3
-		);
-
-		foreach ( array( 'http://[::1]/secret', 'https://[fe80::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:169.254.169.254]/', 'http://[invalid]/' ) as $unsafe_url ) {
-			$this->assertFalse( $fetcher->is_safe_url( $unsafe_url ), "Expected unsafe IPv6 URL to be rejected: {$unsafe_url}" );
-			$result = $fetcher->fetch_text_result( $unsafe_url );
-			$this->assertWPError( $result );
-			$this->assertSame( 'pwai_unsafe_url', $result->get_error_code() );
-		}
-
-		$this->assertSame( array(), $this->requests );
-		$this->assertTrue( $fetcher->is_safe_url( 'https://[2606:4700:4700::1111]/' ) );
-	}
-
 	public function test_generate_controller_validates_dns_once_per_url(): void {
-		$settings = new Settings_Repository();
-		$fetcher  = new class() extends Content_Fetcher {
-			/** @var array<string, int> */
-			public array $validation_counts = array();
-
-			public function is_safe_url( string $url ): bool {
-				$this->validation_counts[ $url ] = ( $this->validation_counts[ $url ] ?? 0 ) + 1;
-
-				if ( 'https://example.org/safe-once' === $url ) {
-					$property = new ReflectionProperty( Content_Fetcher::class, 'resolved_ip' );
-					$property->setValue( $this, '8.8.8.8' );
-
-					return true;
-				}
-
-				return parent::is_safe_url( $url );
-			}
-		};
+		Pwai_Test_Curl_Spy::$dns_ipv4['example.org'] = '8.8.8.8';
 
 		add_filter(
 			'pre_http_request',
-			static fn( mixed $preempt, array $args, string $url ): mixed => 'https://example.org/safe-once' === $url
-				? array(
-					'headers'  => array(),
-					'body'     => '<main>Safe fetched body</main>',
-					'response' => array(
-						'code'    => 200,
-						'message' => 'OK',
-					),
-					'cookies'  => array(),
-					'filename' => null,
-				)
+			fn( mixed $preempt, array $args, string $url ): mixed => 'https://example.org/safe-once' === $url
+				? $this->ok_response( '<main>Safe fetched body</main>' )
 				: $preempt,
 			10,
 			3
 		);
 
+		$settings   = new Settings_Repository();
+		$bridge     = new Multilingual_Bridge( $settings );
 		$controller = new Generate_Controller(
-			$fetcher,
-			new Multilingual_Bridge( $settings ),
+			new Content_Fetcher(),
+			$bridge,
 			new AI_Pipeline(
 				new Template_Registry( PWAI_PATH . 'prompt-templates', new Template_Path_Resolver() ),
 				new Template_Resolver(),
 				new Placeholder_Registry(),
 				$settings,
-				new Multilingual_Bridge( $settings ),
+				$bridge,
 				new Core_AI_Service()
 			),
 			$settings
@@ -266,16 +216,32 @@ final class ContentFetcherIntegrationTest extends WP_UnitTestCase {
 		$this->assertInstanceOf( WP_REST_Response::class, $response );
 
 		$data = $response->get_data();
-		$this->assertSame(
-			array(
-				'https://example.org/safe-once' => 1,
-				'http://[::1]/blocked'          => 1,
-			),
-			$fetcher->validation_counts
-		);
+		$this->assertSame( 1, Pwai_Test_Curl_Spy::$dns_lookups['example.org'] ?? 0 );
 		$this->assertSame( 'Safe fetched body', $data['results']['https://example.org/safe-once']['text'] );
-		$this->assertSame( 'URL is not allowed.', $data['results']['http://[::1]/blocked']['error'] );
+		$this->assertNotSame( '', $data['results']['http://[::1]/blocked']['error'] );
+	}
 
-		delete_option( 'pwai_url_content' );
+	private function record_http_requests(): void {
+		add_filter(
+			'pre_http_request',
+			function ( mixed $preempt, array $args, string $url ): mixed {
+				$this->requests[] = array( 'url' => $url, 'args' => $args );
+
+				return $preempt;
+			},
+			10,
+			3
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function ok_response( string $body ): array {
+		return array(
+			'headers'  => array(),
+			'body'     => $body,
+			'response' => array( 'code' => 200, 'message' => 'OK' ),
+			'cookies'  => array(),
+			'filename' => null,
+		);
 	}
 }

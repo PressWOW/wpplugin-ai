@@ -3,7 +3,6 @@
 	<testsuites>
 		<testsuite name="PressWOW AI Integration">
 			<directory>tests/phpunit</directory>
-			<exclude>tests/phpunit/MultilingualProviderBehaviorTest.php</exclude>
 		</testsuite>
 		<testsuite name="PressWOW AI Unit">
 			<directory suffix="Test.php">qa/phpunittests/Unit</directory>

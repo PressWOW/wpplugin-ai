@@ -1,567 +1,524 @@
 /**
- * PressWOW AI admin JavaScript.
+ * PressWOW AI admin settings JavaScript (vanilla ES).
  *
- * Enhances the native settings page with model selection, AI generation,
- * URL row controls, and URL content fetching.
- *
- * @param {Object} $ jQuery.
  * @package
  */
-( function ( $ ) {
+( () => {
 	'use strict';
 
 	const config = window.pwaiAdmin || {};
 
-	function getAjaxErrorMessage( xhr ) {
-		if ( xhr.responseJSON && xhr.responseJSON.message ) {
-			let message = config.i18n.error + xhr.responseJSON.message;
-			const debugSummary =
-				xhr.responseJSON.data && xhr.responseJSON.data.debug_summary;
+	window.__pwaiAdminController?.abort();
+	const controller = new AbortController();
+	window.__pwaiAdminController = controller;
+	const { signal } = controller;
 
-			if ( debugSummary ) {
-				message += ' (' + debugSummary + ')';
+	const el = ( tag, attrs = {}, ...children ) => {
+		const node = document.createElement( tag );
+		for ( const [ k, v ] of Object.entries( attrs ) ) {
+			if ( v === undefined || v === null || v === false ) {
+				continue;
 			}
-
-			return message;
+			if ( k === 'className' || k === 'textContent' ) {
+				node[ k ] = v;
+			} else if ( k in node && typeof v === 'boolean' ) {
+				node[ k ] = v;
+			} else {
+				node.setAttribute( k, String( v ) );
+			}
 		}
+		if ( children.length ) {
+			node.append( ...children );
+		}
+		return node;
+	};
 
-		return config.i18n.error + xhr.statusText;
+	const setFieldValue = ( field, value ) => {
+		field.value = value;
+		field.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		field.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+	};
+
+	const formatError = ( payload, fallback = '' ) => {
+		const prefix = config.i18n?.error || '';
+		if ( ! payload?.message ) {
+			return `${ prefix }${ fallback }`;
+		}
+		const debug = payload.data?.debug_summary;
+		return `${ prefix }${ payload.message }${
+			debug ? ` (${ debug })` : ''
+		}`;
+	};
+
+	async function postJson( endpoint, body, timeoutMs ) {
+		const req = new AbortController();
+		let timer;
+
+		try {
+			timer = setTimeout( () => req.abort(), timeoutMs );
+			const res = await fetch( `${ config.restUrl }${ endpoint }`, {
+				method: 'POST',
+				headers: {
+					'X-WP-Nonce': config.nonce,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify( body ),
+				signal: req.signal,
+			} );
+			const payload = await res.json().catch( () => null );
+			if ( ! res.ok ) {
+				const fallback = res.statusText || String( res.status );
+				throw new Error( formatError( payload, fallback ) );
+			}
+			return payload;
+		} catch ( err ) {
+			if ( err instanceof Error && err.name === 'AbortError' ) {
+				throw new Error( formatError( null, 'Request timed out' ) );
+			}
+			throw err;
+		} finally {
+			clearTimeout( timer );
+		}
 	}
 
-	function showNotice( message, type ) {
-		const $notice = $( '<div>' )
-			.addClass( 'notice notice-' + type + ' is-dismissible' )
-			.append( $( '<p>' ).text( message ) )
-			.append(
-				$( '<button type="button" class="notice-dismiss">' ).append(
-					'<span class="screen-reader-text">Dismiss this notice.</span>'
-				)
-			);
-
-		$notice.find( '.notice-dismiss' ).on( 'click', function () {
-			$notice.fadeOut( 200, function () {
-				$notice.remove();
-			} );
-		} );
-
-		$( '.wrap h1:first' ).after( $notice );
-
-		setTimeout( function () {
-			$notice.fadeOut( 400, function () {
-				$notice.remove();
-			} );
-		}, 8000 );
-	}
-
-	function showProgress( $container, isBulk ) {
-		const timers = [];
-		const steps = isBulk
-			? [
-					{ label: config.i18n.progressAnalyzing, delay: 0 },
-					{ label: config.i18n.progressGenerating, delay: 5000 },
-					{ label: config.i18n.progressAlmost, delay: 30000 },
-				]
-			: [
-					{ label: config.i18n.progressAnalyzing, delay: 0 },
-					{ label: config.i18n.progressGenerating, delay: 4000 },
-					{ label: config.i18n.progressAlmost, delay: 20000 },
-				];
-
-		const $progress = $( '<div class="pwai-progress">' );
-		const $bar = $( '<div class="pwai-progress__bar">' );
-		const $fill = $( '<div class="pwai-progress__fill">' );
-		const $status = $( '<div class="pwai-progress__status">' ).text(
-			steps[ 0 ].label
+	const showNotice = ( message, type ) => {
+		const dismiss = el(
+			'button',
+			{ type: 'button', className: 'notice-dismiss' },
+			el( 'span', {
+				className: 'screen-reader-text',
+				textContent: 'Dismiss this notice.',
+			} )
 		);
+		const notice = el(
+			'div',
+			{ className: `notice notice-${ type } is-dismissible` },
+			el( 'p', { textContent: message } ),
+			dismiss
+		);
+		dismiss.addEventListener( 'click', () => notice.remove(), { signal } );
+		document.querySelector( '.wrap h1' )?.after( notice );
+		setTimeout( () => notice.remove(), 8000 );
+	};
 
-		$bar.append( $fill );
-		$progress.append( $bar ).append( $status );
-		$container.append( $progress );
-
-		$fill[ 0 ].offsetWidth; // eslint-disable-line no-unused-expressions
-		$fill.css( {
-			transition:
-				'width ' +
-				( isBulk ? 90 : 40 ) +
-				's cubic-bezier(0.1, 0.05, 0.1, 1)',
-			width: '90%',
+	const showProgress = ( container, isBulk ) => {
+		const fill = el( 'div', { className: 'pwai-progress__fill' } );
+		const status = el( 'div', {
+			className: 'pwai-progress__status',
+			textContent: config.i18n.progressAnalyzing,
 		} );
+		const bar = el( 'div', { className: 'pwai-progress__bar' }, fill );
+		const progress = el(
+			'div',
+			{ className: 'pwai-progress' },
+			bar,
+			status
+		);
+		container.append( progress );
+		void fill.offsetWidth;
+		const secs = isBulk ? 90 : 40;
+		fill.style.transition = `width ${ secs }s cubic-bezier(0.1, 0.05, 0.1, 1)`;
+		fill.style.width = '90%';
 
-		for ( let i = 1; i < steps.length; i++ ) {
-			( function ( idx ) {
-				const timer = setTimeout( function () {
-					$status.text( steps[ idx ].label );
-				}, steps[ idx ].delay );
-				timers.push( timer );
-			} )( i );
-		}
+		const steps = [
+			[ isBulk ? 5000 : 4000, config.i18n.progressGenerating ],
+			[ isBulk ? 30000 : 20000, config.i18n.progressAlmost ],
+		];
+		const timers = steps.map( ( [ ms, label ] ) =>
+			setTimeout( () => {
+				status.textContent = label;
+			}, ms )
+		);
 
 		return {
 			remove() {
-				for ( let t = 0; t < timers.length; t++ ) {
-					clearTimeout( timers[ t ] );
-				}
-
-				$fill.css( {
-					transition: 'width 0.3s ease',
-					width: '100%',
-				} );
-
-				setTimeout( function () {
-					$progress.fadeOut( 300, function () {
-						$progress.remove();
-					} );
-				}, 400 );
+				timers.forEach( clearTimeout );
+				fill.style.transition = 'width 0.3s ease';
+				fill.style.width = '100%';
+				setTimeout( () => progress.remove(), 400 );
 			},
 		};
-	}
+	};
 
-	function showUndoNotice( $textarea, previousValue, $btn ) {
-		$btn.siblings( '.pwai-undo-notice' ).remove();
-
-		const $notice = $( '<span class="pwai-undo-notice">' ).append(
-			$( '<a href="#" class="pwai-undo-link">' ).text( config.i18n.undo )
-		);
-
-		$notice.find( '.pwai-undo-link' ).on( 'click', function ( e ) {
-			e.preventDefault();
-			$textarea.val( previousValue ).trigger( 'change' );
-			$notice.remove();
+	const makeUndoLink = ( onUndo ) => {
+		const link = el( 'a', {
+			href: '#',
+			className: 'pwai-undo-link',
+			textContent: config.i18n.undo,
 		} );
+		link.addEventListener(
+			'click',
+			( event ) => {
+				event.preventDefault();
+				onUndo();
+			},
+			{ signal }
+		);
+		return link;
+	};
 
-		$btn.after( $notice );
-
-		setTimeout( function () {
-			$notice.fadeOut( 400, function () {
-				$notice.remove();
-			} );
-		}, 8000 );
-	}
-
-	function timeAgo( value ) {
+	const timeAgo = ( value ) => {
 		const ts =
 			typeof value === 'number'
 				? value
 				: Math.floor( new Date( value ).getTime() / 1000 );
-		const seconds = Math.floor( Date.now() / 1000 ) - ts;
-
-		if ( seconds < 60 ) {
+		const sec = Math.floor( Date.now() / 1000 ) - ts;
+		if ( sec < 60 ) {
 			return '< 1 min ago';
 		}
-		if ( seconds < 3600 ) {
-			return Math.floor( seconds / 60 ) + ' min ago';
+		if ( sec < 3600 ) {
+			return `${ Math.floor( sec / 60 ) } min ago`;
 		}
-		if ( seconds < 86400 ) {
-			return Math.floor( seconds / 3600 ) + ' hr ago';
+		if ( sec < 86400 ) {
+			return `${ Math.floor( sec / 3600 ) } hr ago`;
 		}
+		return `${ Math.floor( sec / 86400 ) } d ago`;
+	};
 
-		return Math.floor( seconds / 86400 ) + ' d ago';
-	}
-
-	function createUrlStatus( contentData ) {
-		const $status = $(
-			'<div class="notice inline pwai-url-status" role="status">'
-		);
-		const $message = $( '<p>' );
-
-		if ( contentData && contentData.fetched_at ) {
-			$status.addClass( 'notice-success pwai-url-status--fetched' );
-			$message.text( timeAgo( contentData.fetched_at ) );
-		} else {
-			$status.addClass( 'notice-info pwai-url-status--pending' );
-			$message.text( config.i18n.notFetched );
+	const createUrlStatus = ( data ) => {
+		const hasError = Boolean( data?.error );
+		const fetched = ! hasError && Boolean( data?.fetched_at );
+		let mod = 'notice-info pwai-url-status--pending';
+		let text = config.i18n.notFetched;
+		if ( hasError ) {
+			mod = 'notice-error pwai-url-status--error';
+			text = data.error;
+		} else if ( fetched ) {
+			mod = 'notice-success pwai-url-status--fetched';
+			text = timeAgo( data.fetched_at );
 		}
-
-		return $status.append( $message );
-	}
-
-	function createUrlPreview( contentData ) {
-		const $wrap = $( '<div class="pwai-url-preview">' );
-
-		if ( ! contentData || ! contentData.text ) {
-			return $wrap.hide();
-		}
-
-		const $toggle = $(
-			'<a href="#" class="pwai-url-preview__toggle">'
-		).text( config.i18n.showPreview );
-		const $content = $(
-			'<textarea class="pwai-url-preview__text" rows="6" readonly>'
-		)
-			.val( contentData.text )
-			.hide();
-
-		$wrap.append( $toggle ).append( $content );
-
-		return $wrap;
-	}
-
-	function createUrlRow( $list, value, contentData ) {
-		const namePrefix = $list.data( 'namePrefix' );
-		const $row = $( '<div class="pwai-url-row">' );
-		const $inputRow = $( '<div class="pwai-url-row__inputs">' );
-		const $input = $( '<input type="url" class="regular-text">' )
-			.attr( 'name', namePrefix + '[]' )
-			.attr( 'placeholder', 'https://' )
-			.val( value || '' );
-		const $removeBtn = $(
-			'<button type="button" class="button pwai-url-remove">'
-		).text( config.i18n.removeUrl );
-
-		$inputRow
-			.append( $input )
-			.append( $removeBtn )
-			.append( createUrlStatus( contentData ) );
-		$row.append( $inputRow ).append( createUrlPreview( contentData ) );
-
-		return $row;
-	}
-
-	function generateField( fieldName, $textarea, language, $btn ) {
-		const previousValue = $textarea.val();
-		const originalText = $btn.text();
-		const progress = showProgress( $btn.parent(), false );
-
-		$btn.prop( 'disabled', true ).text( config.i18n.generating );
-
-		$.ajax( {
-			url: config.restUrl + 'generate',
-			method: 'POST',
-			timeout: 150000,
-			headers: {
-				'X-WP-Nonce': config.nonce,
-				'Content-Type': 'application/json',
+		return el(
+			'div',
+			{
+				className: `notice inline pwai-url-status ${ mod }`,
+				role: hasError ? 'alert' : 'status',
 			},
-			data: JSON.stringify( {
-				field: fieldName,
-				language,
-			} ),
-			dataType: 'json',
-		} )
-			.done( function ( response ) {
-				if (
-					response &&
-					response.value !== null &&
-					response.value !== undefined
-				) {
-					$textarea.val( response.value ).trigger( 'change' );
-					showUndoNotice( $textarea, previousValue, $btn );
-				} else {
-					showNotice(
-						config.i18n.error + config.i18n.noContent,
-						'warning'
-					);
-				}
-			} )
-			.fail( function ( xhr ) {
-				showNotice( getAjaxErrorMessage( xhr ), 'error' );
-			} )
-			.always( function () {
-				progress.remove();
-				$btn.prop( 'disabled', false ).text( originalText );
-			} );
+			el( 'p', { textContent: text } )
+		);
+	};
+
+	const createUrlPreview = ( data ) => {
+		if ( ! data?.text ) {
+			return el( 'div', { className: 'pwai-url-preview', hidden: true } );
+		}
+		const ta = el( 'textarea', {
+			className: 'pwai-url-preview__text',
+			rows: '6',
+			readOnly: true,
+			hidden: true,
+		} );
+		ta.value = data.text;
+		const toggle = el( 'a', {
+			href: '#',
+			className: 'pwai-url-preview__toggle',
+			textContent: config.i18n.showPreview,
+		} );
+		return el( 'div', { className: 'pwai-url-preview' }, toggle, ta );
+	};
+
+	const createEmptyUrlRow = ( list ) => {
+		const input = el( 'input', {
+			type: 'url',
+			className: 'regular-text',
+			name: `${ list.dataset.namePrefix || '' }[]`,
+			placeholder: 'https://',
+		} );
+		const removeBtn = el( 'button', {
+			type: 'button',
+			className: 'button pwai-url-remove',
+			textContent: config.i18n.removeUrl,
+		} );
+		const inputs = el(
+			'div',
+			{ className: 'pwai-url-row__inputs' },
+			input,
+			removeBtn,
+			createUrlStatus( null )
+		);
+		return el(
+			'div',
+			{ className: 'pwai-url-row' },
+			inputs,
+			createUrlPreview( null )
+		);
+	};
+
+	async function runAction( btn, label, endpoint, body, ms, isBulk, onOk ) {
+		const originalText = btn.textContent;
+		const progress = showProgress( btn.parentElement, isBulk );
+		btn.disabled = true;
+		btn.textContent = label;
+
+		try {
+			onOk( await postJson( endpoint, body, ms ) );
+		} catch ( err ) {
+			const msg =
+				err instanceof Error && err.message
+					? err.message
+					: formatError( null );
+			showNotice( msg, 'error' );
+		} finally {
+			progress.remove();
+			btn.disabled = false;
+			btn.textContent = originalText;
+		}
 	}
 
-	function generateAll( language, $section, $btn ) {
-		const previousValues = {};
-		const originalText = $btn.text();
-
-		$.each( config.fields, function ( _i, fieldName ) {
-			const $textarea = $section.find(
-				'textarea[data-field="' + fieldName + '"]'
-			);
-
-			if ( $textarea.length ) {
-				previousValues[ fieldName ] = $textarea.val();
+	const generateContext = ( btn, field, language, section ) => {
+		const isBulk = field === 'all';
+		const names = isBulk ? config.fields || [] : [ field ];
+		const getField = ( name ) =>
+			section.querySelector( `textarea[data-field="${ name }"]` );
+		const prev = {};
+		names.forEach( ( name ) => {
+			const ta = getField( name );
+			if ( ta ) {
+				prev[ name ] = ta.value;
 			}
 		} );
 
-		const progress = showProgress( $btn.parent(), true );
-
-		$btn.prop( 'disabled', true ).text( config.i18n.generating );
-
-		$.ajax( {
-			url: config.restUrl + 'generate',
-			method: 'POST',
-			timeout: 180000,
-			headers: {
-				'X-WP-Nonce': config.nonce,
-				'Content-Type': 'application/json',
-			},
-			data: JSON.stringify( {
-				field: 'all',
-				language,
-			} ),
-			dataType: 'json',
-		} )
-			.done( function ( response ) {
-				if ( ! response || ! response.fields ) {
+		runAction(
+			btn,
+			config.i18n.generating,
+			'generate',
+			{ field, language },
+			isBulk ? 180000 : 150000,
+			isBulk,
+			( res ) => {
+				const values = isBulk ? res?.fields : { [ field ]: res?.value };
+				if (
+					! values ||
+					( ! isBulk &&
+						( res?.value === null || res?.value === undefined ) )
+				) {
+					if ( ! isBulk ) {
+						showNotice(
+							config.i18n.error + config.i18n.noContent,
+							'warning'
+						);
+					}
 					return;
 				}
-
-				$.each( response.fields, function ( fieldName, value ) {
-					const $textarea = $section.find(
-						'textarea[data-field="' + fieldName + '"]'
-					);
-
-					if ( $textarea.length ) {
-						$textarea.val( value ).trigger( 'change' );
-					}
-				} );
-
-				$section.find( '.pwai-bulk-undo' ).remove();
-
-				const $notice = $(
-					'<div class="notice notice-success pwai-bulk-undo">'
-				).append(
-					$( '<p>' )
-						.text( config.i18n.generateAll + ' ' )
-						.append(
-							$( '<a href="#" class="pwai-undo-link">' ).text(
-								config.i18n.undo
-							)
-						)
-				);
-
-				$notice.find( '.pwai-undo-link' ).on( 'click', function ( e ) {
-					e.preventDefault();
-
-					$.each( previousValues, function ( fieldName, value ) {
-						const $textarea = $section.find(
-							'textarea[data-field="' + fieldName + '"]'
-						);
-
-						if ( $textarea.length ) {
-							$textarea.val( value ).trigger( 'change' );
+				const applyValues = ( map ) => {
+					for ( const [ name, val ] of Object.entries( map ) ) {
+						const ta = getField( name );
+						if ( ta ) {
+							setFieldValue( ta, val );
 						}
-					} );
+					}
+				};
+				applyValues( values );
 
-					$notice.remove();
+				const host = isBulk ? section : btn.parentElement;
+				const sel = isBulk
+					? '.pwai-bulk-undo'
+					: ':scope > .pwai-undo-notice';
+				host?.querySelectorAll( sel ).forEach( ( n ) => n.remove() );
+
+				let notice;
+				const undo = makeUndoLink( () => {
+					applyValues( prev );
+					notice.remove();
 				} );
-
-				$section.prepend( $notice );
-
-				setTimeout( function () {
-					$notice.fadeOut( 400, function () {
-						$notice.remove();
-					} );
-				}, 10000 );
-			} )
-			.fail( function ( xhr ) {
-				showNotice( getAjaxErrorMessage( xhr ), 'error' );
-			} )
-			.always( function () {
-				progress.remove();
-				$btn.prop( 'disabled', false ).text( originalText );
-			} );
-	}
-
-	function fetchAllUrls( language, $section, $btn ) {
-		const urls = [];
-
-		$section.find( 'input[type="url"]' ).each( function () {
-			const val = String( $( this ).val() || '' ).trim();
-
-			if ( val ) {
-				urls.push( val );
+				if ( isBulk ) {
+					notice = el(
+						'div',
+						{ className: 'notice notice-success pwai-bulk-undo' },
+						el( 'p', {}, `${ config.i18n.generateAll } `, undo )
+					);
+					section.prepend( notice );
+				} else {
+					notice = el(
+						'span',
+						{ className: 'pwai-undo-notice' },
+						undo
+					);
+					btn.after( notice );
+				}
+				setTimeout( () => notice.remove(), isBulk ? 10000 : 8000 );
 			}
-		} );
+		);
+	};
 
+	const fetchAllUrls = ( language, section, btn ) => {
+		const urls = Array.from(
+			section.querySelectorAll( 'input[type="url"]' ),
+			( input ) => String( input.value || '' ).trim()
+		).filter( Boolean );
 		if ( ! urls.length ) {
 			return;
 		}
 
-		const originalText = $btn.text();
-		const progress = showProgress( $btn.parent(), false );
-
-		$btn.prop( 'disabled', true ).text( config.i18n.fetching );
-
-		$.ajax( {
-			url: config.restUrl + 'fetch-urls',
-			method: 'POST',
-			timeout: 120000,
-			headers: {
-				'X-WP-Nonce': config.nonce,
-				'Content-Type': 'application/json',
-			},
-			data: JSON.stringify( {
-				urls,
-				language,
-			} ),
-			dataType: 'json',
-		} )
-			.done( function ( response ) {
-				if ( ! response || ! response.results ) {
+		runAction(
+			btn,
+			config.i18n.fetching,
+			'fetch-urls',
+			{ urls, language },
+			120000,
+			false,
+			( res ) => {
+				if ( ! res?.results ) {
 					return;
 				}
+				section
+					.querySelectorAll( '.pwai-url-row' )
+					.forEach( ( row ) => {
+						const url = String(
+							row.querySelector( 'input[type="url"]' )?.value ||
+								''
+						).trim();
+						const result = url && res.results[ url ];
+						if ( ! result ) {
+							return;
+						}
+						row.querySelector( '.pwai-url-status' )?.remove();
+						row.querySelector( '.pwai-url-row__inputs' )?.append(
+							createUrlStatus( result )
+						);
+						row.querySelector( '.pwai-url-preview' )?.remove();
+						row.append( createUrlPreview( result ) );
+					} );
 
-				$section.find( '.pwai-url-row' ).each( function () {
-					const $row = $( this );
-					const url = String(
-						$row.find( 'input[type="url"]' ).val() || ''
-					).trim();
-					const result = response.results[ url ];
-
-					if ( ! url || ! result ) {
-						return;
-					}
-
-					$row.find( '.pwai-url-status' ).remove();
-					$row.find( '.pwai-url-row__inputs' ).append(
-						createUrlStatus( result )
-					);
-					$row.find( '.pwai-url-preview' ).remove();
-					$row.append( createUrlPreview( result ) );
-
-					if ( result.error ) {
-						$row.find( '.pwai-url-status' )
-							.removeClass(
-								'notice-success notice-info pwai-url-status--fetched pwai-url-status--pending'
-							)
-							.addClass( 'notice-error pwai-url-status--error' )
-							.attr( 'role', 'alert' )
-							.find( 'p' )
-							.text( result.error );
-					}
-				} );
-
-				if ( ! config.urlContent ) {
-					config.urlContent = {};
-				}
-				if ( ! config.urlContent[ language ] ) {
-					config.urlContent[ language ] = {};
-				}
-
-				$.each( response.results, function ( url, data ) {
+				config.urlContent = config.urlContent || {};
+				config.urlContent[ language ] =
+					config.urlContent[ language ] || {};
+				for ( const [ url, data ] of Object.entries( res.results ) ) {
 					if ( ! data.error ) {
 						config.urlContent[ language ][ url ] = data;
 					}
-				} );
-			} )
-			.fail( function ( xhr ) {
-				showNotice( getAjaxErrorMessage( xhr ), 'error' );
-			} )
-			.always( function () {
-				progress.remove();
-				$btn.prop( 'disabled', false ).text( originalText );
-			} );
-	}
+				}
+			}
+		);
+	};
 
-	function syncModelChoices() {
-		const $provider = $( '#pwai-ai-provider' );
-		const $model = $( '#pwai-ai-model' );
-
-		if ( ! $provider.length || ! $model.length ) {
+	const syncModelChoices = () => {
+		const providerEl = document.getElementById( 'pwai-ai-provider' );
+		const modelEl = document.getElementById( 'pwai-ai-model' );
+		if ( ! providerEl || ! modelEl ) {
 			return;
 		}
 
-		const provider = $provider.val() || '';
-		const selectedModel = $model.val() || '';
-		let hasVisibleSelection = false;
+		const provider = providerEl.value || '';
+		const options = Array.from( modelEl.options );
+		let selectedVisible = false;
 
-		$model.find( 'option' ).each( function () {
-			const $option = $( this );
-			const optionProvider = $option.data( 'provider' ) || '';
-			const visible =
-				'' === optionProvider ||
-				( '' !== provider && optionProvider === provider );
-
-			$option.prop( 'hidden', ! visible );
-
-			if ( visible && $option.val() === selectedModel ) {
-				hasVisibleSelection = true;
-			}
-		} );
-
-		if ( ! hasVisibleSelection ) {
-			const $first = $model
-				.find( 'option' )
-				.filter( function () {
-					return ! $( this ).prop( 'hidden' );
-				} )
-				.first();
-
-			if ( $first.length ) {
-				$model.val( $first.val() );
+		for ( const opt of options ) {
+			const optProvider = opt.dataset.provider || '';
+			opt.hidden =
+				optProvider !== '' &&
+				( provider === '' || optProvider !== provider );
+			if ( ! opt.hidden && opt.value === modelEl.value ) {
+				selectedVisible = true;
 			}
 		}
-	}
 
-	function bindSettingsUi() {
-		$( document ).on( 'change', '#pwai-ai-provider', syncModelChoices );
-
-		$( document ).on( 'click', '.pwai-generate-btn', function () {
-			const $btn = $( this );
-			const $field = $btn.closest( '.pwai-lang-field' );
-			const fieldName = $btn.data( 'field' );
-			const language = $btn.data( 'language' ) || '';
-			const $textarea = $field.find(
-				'textarea[data-field="' + fieldName + '"]'
-			);
-
-			if ( $textarea.length ) {
-				generateField( fieldName, $textarea, language, $btn );
+		if ( ! selectedVisible ) {
+			const first = options.find( ( opt ) => ! opt.hidden );
+			if ( first ) {
+				modelEl.value = first.value;
 			}
-		} );
+		}
+	};
 
-		$( document ).on( 'click', '.pwai-generate-all-btn', function () {
-			const $btn = $( this );
-			const language = $btn.data( 'language' ) || '';
-			const $section = $(
-				'.pwai-context-section[data-lang="' + language + '"]'
-			).first();
+	const handleClick = ( event ) => {
+		const target = event.target;
+		if ( ! target?.closest ) {
+			return;
+		}
 
-			if ( $section.length ) {
-				generateAll( language, $section, $btn );
+		const genBtn = target.closest( '.pwai-generate-btn' );
+		if ( genBtn ) {
+			const field = genBtn.dataset.field || '';
+			const lang = genBtn.dataset.language || '';
+			const wrap = genBtn.closest( '.pwai-lang-field' );
+			if ( wrap?.querySelector( `textarea[data-field="${ field }"]` ) ) {
+				generateContext( genBtn, field, lang, wrap );
 			}
-		} );
+			return;
+		}
 
-		$( document ).on( 'click', '.pwai-url-add', function () {
-			const $list = $( this )
+		const genAllBtn = target.closest( '.pwai-generate-all-btn' );
+		if ( genAllBtn ) {
+			const lang = genAllBtn.dataset.language || '';
+			const section = genAllBtn.closest( '.pwai-context-section' );
+			if ( section ) {
+				generateContext( genAllBtn, 'all', lang, section );
+			}
+			return;
+		}
+
+		const addBtn = target.closest( '.pwai-url-add' );
+		if ( addBtn ) {
+			const list = addBtn
 				.closest( '.pwai-url-section' )
-				.find( '.pwai-url-list' );
-			$list.append( createUrlRow( $list, '', null ) );
-		} );
+				?.querySelector( '.pwai-url-list' );
+			list?.append( createEmptyUrlRow( list ) );
+			return;
+		}
 
-		$( document ).on( 'click', '.pwai-url-remove', function () {
-			const $list = $( this ).closest( '.pwai-url-list' );
-			$( this ).closest( '.pwai-url-row' ).remove();
-
-			if ( ! $list.find( '.pwai-url-row' ).length ) {
-				$list.append( createUrlRow( $list, '', null ) );
+		const removeBtn = target.closest( '.pwai-url-remove' );
+		if ( removeBtn ) {
+			const list = removeBtn.closest( '.pwai-url-list' );
+			removeBtn.closest( '.pwai-url-row' )?.remove();
+			if ( list && ! list.querySelector( '.pwai-url-row' ) ) {
+				list.append( createEmptyUrlRow( list ) );
 			}
-		} );
+			return;
+		}
 
-		$( document ).on( 'click', '.pwai-fetch-all-btn', function () {
-			const $btn = $( this );
-			const language = $btn.data( 'language' ) || '';
-			const $section = $btn.closest( '.pwai-url-section' );
-
-			fetchAllUrls( language, $section, $btn );
-		} );
-
-		$( document ).on( 'click', '.pwai-url-preview__toggle', function ( e ) {
-			e.preventDefault();
-
-			const $toggle = $( this );
-			const $content = $toggle.siblings( '.pwai-url-preview__text' );
-
-			if ( $content.is( ':visible' ) ) {
-				$content.slideUp( 150 );
-				$toggle.text( config.i18n.showPreview );
-			} else {
-				$content.slideDown( 150 );
-				$toggle.text( config.i18n.hidePreview );
+		const fetchBtn = target.closest( '.pwai-fetch-all-btn' );
+		if ( fetchBtn ) {
+			const section = fetchBtn.closest( '.pwai-url-section' );
+			if ( section ) {
+				const lang = fetchBtn.dataset.language || '';
+				fetchAllUrls( lang, section, fetchBtn );
 			}
-		} );
-	}
+			return;
+		}
 
-	$( document ).ready( function () {
+		const toggle = target.closest( '.pwai-url-preview__toggle' );
+		if ( toggle ) {
+			event.preventDefault();
+			const content = toggle.parentElement?.querySelector(
+				'.pwai-url-preview__text'
+			);
+			if ( ! content ) {
+				return;
+			}
+			const show = content.hidden || content.style.display === 'none';
+			content.hidden = ! show;
+			if ( show ) {
+				content.style.display = '';
+			}
+			toggle.textContent = show
+				? config.i18n.hidePreview
+				: config.i18n.showPreview;
+		}
+	};
+
+	const boot = () => {
 		if ( ! config.i18n ) {
 			return;
 		}
-
-		bindSettingsUi();
+		document.addEventListener(
+			'change',
+			( event ) => {
+				if ( event.target?.id === 'pwai-ai-provider' ) {
+					syncModelChoices();
+				}
+			},
+			{ signal }
+		);
+		document.addEventListener( 'click', handleClick, { signal } );
 		syncModelChoices();
-	} );
-} )( window.jQuery );
+	};
+
+	if ( document.readyState === 'loading' ) {
+		document.addEventListener( 'DOMContentLoaded', boot, {
+			once: true,
+			signal,
+		} );
+	} else {
+		boot();
+	}
+} )();

@@ -20,7 +20,6 @@
 	min-width: 280px;
 }
 
-/* Per-language sections */
 .pwai-lang-section {
 	margin: 0 0 24px;
 	border: 1px solid var(--wpds-color-stroke-surface-neutral);
@@ -40,7 +39,6 @@
 	font-weight: 600;
 }
 
-/* Context field within a language section */
 .pwai-lang-field {
 	margin-bottom: 16px;
 }
@@ -61,7 +59,6 @@
 	font-size: 13px;
 }
 
-/* URL list within a language section */
 .pwai-url-row {
 	margin-bottom: 8px;
 }
@@ -80,7 +77,6 @@
 	flex-shrink: 0;
 }
 
-/* URL status badges */
 .pwai-url-row__inputs .pwai-url-status,
 .pwai-url-status {
 	flex-shrink: 0;
@@ -94,19 +90,24 @@
 	white-space: nowrap;
 }
 
-.pwai-url-status p {
+.pwai-url-status p,
+.pwai-url-add,
+.pwai-fetch-all-btn {
 	margin: 0;
 }
 
-/* Expandable content preview */
 .pwai-url-preview {
 	margin: var(--wpds-dimension-gap-xs) 0 0;
 }
 
-.pwai-url-preview__toggle {
-	font-size: 12px;
+.pwai-url-preview__toggle,
+.pwai-undo-link {
 	text-decoration: underline;
 	cursor: pointer;
+}
+
+.pwai-url-preview__toggle {
+	font-size: 12px;
 }
 
 .pwai-url-preview__text {
@@ -126,14 +127,8 @@
 	margin: var(--wpds-dimension-gap-md) 0 0;
 }
 
-.pwai-url-add,
-.pwai-fetch-all-btn {
-	margin: 0;
-}
-
-/* Generate buttons */
-.pwai-generate-btn {
-	margin-top: var(--wpds-dimension-gap-sm) !important;
+.pwai-lang-field .button.pwai-generate-btn {
+	margin-top: var(--wpds-dimension-gap-sm);
 }
 
 .pwai-generate-btn:disabled {
@@ -141,31 +136,22 @@
 	cursor: wait;
 }
 
-/* Generate All wrapper */
 .pwai-generate-all-wrap {
 	margin-top: var(--wpds-dimension-gap-md);
 	padding-top: var(--wpds-dimension-padding-md);
 	border-top: 1px solid var(--wpds-color-stroke-surface-neutral-weak);
 }
 
-/* Undo notice (inline, after generate button) */
 .pwai-undo-notice {
 	display: inline-block;
 	margin-left: 8px;
 	font-style: italic;
 }
 
-.pwai-undo-link {
-	text-decoration: underline;
-	cursor: pointer;
-}
-
-/* Bulk undo notice */
 .pwai-bulk-undo {
 	margin: 12px 0;
 }
 
-/* Progress indicator */
 .pwai-progress {
 	margin-top: 10px;
 }

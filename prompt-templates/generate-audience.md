@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and define who it is meant to attract, engage, and convert.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and define who it is meant to attract, engage, and convert.
 
 Deliver a target audience profile using this structure:
 

@@ -1,102 +1,61 @@
 const path = require( 'path' );
 const { jest: jestApi } = require( '@jest/globals' );
 
-function setupJQuery() {
-	const $ = require( 'jquery' );
-
-	global.jQuery = $;
-	global.$ = $;
-	window.jQuery = $;
-	window.$ = $;
-
-	$.fn.ready = function ( callback ) {
-		callback.call( document, $ );
-		return this;
-	};
-
-	$.fn.fadeOut = function ( _duration, callback ) {
-		this.hide();
-		if ( typeof callback === 'function' ) {
-			callback.call( this[ 0 ] );
-		}
-		return this;
-	};
-
-	$.fn.slideUp = function ( _duration, callback ) {
-		this.hide();
-		if ( typeof callback === 'function' ) {
-			callback.call( this[ 0 ] );
-		}
-		return this;
-	};
-
-	$.fn.slideDown = function ( _duration, callback ) {
-		this.show();
-		if ( typeof callback === 'function' ) {
-			callback.call( this[ 0 ] );
-		}
-		return this;
-	};
-
-	return $;
-}
-
 function loadPluginScript( relativePath ) {
 	const fullPath = path.resolve( __dirname, '../..', relativePath );
-
 	jestApi.resetModules();
 	require( fullPath );
-	document.dispatchEvent(
-		new Event( 'DOMContentLoaded', { bubbles: true } )
-	);
-	window.dispatchEvent( new Event( 'load' ) );
+}
 
-	try {
-		jestApi.runOnlyPendingTimers();
-	} catch {
-		// Tests that do not use fake timers do not need an explicit ready flush.
+async function flushPromises() {
+	for ( let i = 0; i < 6; i++ ) {
+		await Promise.resolve();
 	}
 }
 
-function flushPromises() {
-	return Promise.resolve().then( () => Promise.resolve() );
-}
+function createDeferredFetch() {
+	let resolveResponse;
+	let rejectResponse;
 
-function createAjaxRequest() {
-	const doneCallbacks = [];
-	const failCallbacks = [];
-	const alwaysCallbacks = [];
-	const chain = {
-		done( callback ) {
-			doneCallbacks.push( callback );
-			return chain;
-		},
-		fail( callback ) {
-			failCallbacks.push( callback );
-			return chain;
-		},
-		always( callback ) {
-			alwaysCallbacks.push( callback );
-			return chain;
-		},
-	};
+	const fetchMock = jestApi.fn(
+		() =>
+			new Promise( ( resolve, reject ) => {
+				resolveResponse = resolve;
+				rejectResponse = reject;
+			} )
+	);
+
+	global.fetch = fetchMock;
 
 	return {
-		chain,
-		resolve( response ) {
-			doneCallbacks.forEach( ( callback ) => callback( response ) );
-			alwaysCallbacks.forEach( ( callback ) => callback() );
+		fetchMock,
+		resolveJson(
+			payload,
+			{ ok = true, status = 200, statusText = 'OK' } = {}
+		) {
+			resolveResponse( {
+				ok,
+				status,
+				statusText,
+				json: () => Promise.resolve( payload ),
+			} );
 		},
-		reject( xhr ) {
-			failCallbacks.forEach( ( callback ) => callback( xhr ) );
-			alwaysCallbacks.forEach( ( callback ) => callback() );
+		rejectNetwork( error ) {
+			rejectResponse( error );
 		},
 	};
+}
+
+function cleanupScriptControllers() {
+	window.__pwaiAdminController?.abort();
+	delete window.__pwaiAdminController;
+	window.__pwaiFieldButtonController?.abort();
+	delete window.__pwaiFieldButtonController;
 }
 
 module.exports = {
-	createAjaxRequest,
+	cleanupScriptControllers,
+	createDeferredFetch,
 	flushPromises,
 	loadPluginScript,
-	setupJQuery,
 };

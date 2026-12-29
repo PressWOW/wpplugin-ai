@@ -37,14 +37,7 @@ namespace PressWOW\AI\E2E {
 
 	final class Provider implements ProviderInterface {
 		public static function metadata(): ProviderMetadata {
-			return new ProviderMetadata(
-				'pwai-e2e',
-				'PressWOW E2E Provider',
-				ProviderTypeEnum::server(),
-				null,
-				null,
-				'Deterministic provider for PressWOW AI browser tests.'
-			);
+			return new ProviderMetadata( 'pwai-e2e', 'PressWOW E2E Provider', ProviderTypeEnum::server(), null, null, 'Deterministic E2E provider.' );
 		}
 
 		public static function model( string $modelId, ?ModelConfig $modelConfig = null ): ModelInterface {
@@ -52,7 +45,11 @@ namespace PressWOW\AI\E2E {
 		}
 
 		public static function availability(): ProviderAvailabilityInterface {
-			return new Availability();
+			return new class() implements ProviderAvailabilityInterface {
+				public function isConfigured(): bool {
+					return true;
+				}
+			};
 		}
 
 		public static function modelMetadataDirectory(): ModelMetadataDirectoryInterface {
@@ -60,33 +57,19 @@ namespace PressWOW\AI\E2E {
 		}
 	}
 
-	final class Availability implements ProviderAvailabilityInterface {
-		public function isConfigured(): bool {
-			return true;
-		}
-	}
-
 	final class Model_Directory implements ModelMetadataDirectoryInterface {
-		/**
-		 * @return list<ModelMetadata>
-		 */
+		/** @return list<ModelMetadata> */
 		public function listModelMetadata(): array {
 			return array(
-				$this->create_model( 'e2e-fast', 'E2E Fast Model' ),
-				$this->create_model( 'e2e-careful', 'E2E Careful Model' ),
-				// Mirrors Claude Opus 4.7/4.8 + Fable 5: does not advertise the temperature option.
+				$this->create_model( 'e2e-fast', 'E2E Fast Model', true ),
+				$this->create_model( 'e2e-careful', 'E2E Careful Model', true ),
+				// Mirrors Claude Opus 4.7/4.8 + Fable 5: does not advertise temperature.
 				$this->create_model( 'e2e-no-sampling', 'E2E No-Sampling Model', false ),
 			);
 		}
 
 		public function hasModelMetadata( string $modelId ): bool {
-			foreach ( $this->listModelMetadata() as $metadata ) {
-				if ( $metadata->getId() === $modelId ) {
-					return true;
-				}
-			}
-
-			return false;
+			return in_array( $modelId, array( 'e2e-fast', 'e2e-careful', 'e2e-no-sampling' ), true );
 		}
 
 		public function getModelMetadata( string $modelId ): ModelMetadata {
@@ -99,23 +82,17 @@ namespace PressWOW\AI\E2E {
 			throw new InvalidArgumentException( 'Unknown E2E model: ' . $modelId );
 		}
 
-		private function create_model( string $id, string $name, bool $supports_temperature = true ): ModelMetadata {
+		private function create_model( string $id, string $name, bool $supports_temperature ): ModelMetadata {
 			$options = array(
 				new SupportedOption( OptionEnum::systemInstruction() ),
 				new SupportedOption( OptionEnum::maxTokens() ),
 				new SupportedOption( OptionEnum::outputMimeType() ),
 			);
-
 			if ( $supports_temperature ) {
 				$options[] = new SupportedOption( OptionEnum::temperature() );
 			}
 
-			return new ModelMetadata(
-				$id,
-				$name,
-				array( CapabilityEnum::textGeneration() ),
-				$options
-			);
+			return new ModelMetadata( $id, $name, array( CapabilityEnum::textGeneration() ), $options );
 		}
 	}
 
@@ -150,83 +127,66 @@ namespace PressWOW\AI\E2E {
 
 namespace {
 	use PressWOW\AI\E2E\Provider;
+	use PressWOW\AI\Options\Settings_Repository;
+	use PressWOW\AI\Plugin;
+	use PressWOW\AI\Services\Multilingual_Bridge;
 	use WordPress\AiClient\AiClient;
 
 	final class Pwai_E2E_AI_Prompt_Builder {
 		private string $system_prompt    = '';
 		private int $max_tokens          = 4096;
 		private ?float $temperature      = null;
-		private ?float $top_p            = null;
-		private ?int $top_k              = null;
 		private bool $temperature_called = false;
 		private bool $top_p_called       = false;
 		private bool $top_k_called       = false;
 		private string $provider         = '';
 		private string $model            = '';
 
-		/**
-		 * @var array<int, array{data: string, mime_type: string}>
-		 */
+		/** @var array<int, array{data: string, mime_type: string}> */
 		private array $files = array();
 
-		public function __construct(
-			private readonly string $user_content,
-		) {}
+		public function __construct( private readonly string $user_content ) {}
 
 		public function using_system_instruction( string $system_prompt ): self {
 			$this->system_prompt = $system_prompt;
-
 			return $this;
 		}
 
 		public function using_max_tokens( int $max_tokens ): self {
 			$this->max_tokens = $max_tokens;
-
 			return $this;
 		}
 
 		public function using_temperature( float $temperature ): self {
 			$this->temperature        = $temperature;
 			$this->temperature_called = true;
-
 			return $this;
 		}
 
 		public function using_top_p( float $top_p ): self {
-			$this->top_p        = $top_p;
+			unset( $top_p );
 			$this->top_p_called = true;
-
 			return $this;
 		}
 
 		public function using_top_k( int $top_k ): self {
-			$this->top_k        = $top_k;
+			unset( $top_k );
 			$this->top_k_called = true;
-
 			return $this;
 		}
 
 		public function using_provider( string $provider ): self {
 			$this->provider = $provider;
-
 			return $this;
 		}
 
 		public function using_model( object $model ): self {
-			if ( method_exists( $model, 'providerMetadata' ) ) {
-				$provider = $model->providerMetadata();
-				if ( is_object( $provider ) && method_exists( $provider, 'getId' ) ) {
-					$this->provider = (string) $provider->getId();
-				}
+			if ( method_exists( $model, 'providerMetadata' ) && method_exists( $model->providerMetadata(), 'getId' ) ) {
+				$this->provider = (string) $model->providerMetadata()->getId();
 			}
-
-			if ( method_exists( $model, 'metadata' ) ) {
-				$metadata = $model->metadata();
-				if ( is_object( $metadata ) && method_exists( $metadata, 'getId' ) ) {
-					$this->model = (string) $metadata->getId();
-				}
+			if ( method_exists( $model, 'metadata' ) && method_exists( $model->metadata(), 'getId' ) ) {
+				$this->model = (string) $model->metadata()->getId();
 			}
-
 			return $this;
 		}
 
@@ -236,16 +196,11 @@ namespace {
 
 		public function using_request_options( mixed $options ): self {
 			unset( $options );
-
 			return $this;
 		}
 
 		public function with_file( string $data, string $mime_type ): self {
-			$this->files[] = array(
-				'data'      => $data,
-				'mime_type' => $mime_type,
-			);
-
+			$this->files[] = array( 'data' => $data, 'mime_type' => $mime_type );
 			return $this;
 		}
 
@@ -253,58 +208,14 @@ namespace {
 			return true;
 		}
 
-		/**
-		 * Returns the name of a sampling parameter the selected model does not
-		 * support, or null when every applied sampling parameter is allowed.
-		 */
-		private function unsupported_sampling_parameter(): ?string {
-			if ( 'pwai-e2e' !== $this->provider || '' === $this->model ) {
-				return null;
-			}
-
-			if ( ! $this->temperature_called && ! $this->top_p_called && ! $this->top_k_called ) {
-				return null;
-			}
-
-			try {
-				$metadata = \PressWOW\AI\E2E\Provider::modelMetadataDirectory()->getModelMetadata( $this->model );
-			} catch ( \Throwable ) {
-				return null;
-			}
-
-			$supports_temperature = false;
-			foreach ( $metadata->getSupportedOptions() as $option ) {
-				if ( $option->getName()->isTemperature() ) {
-					$supports_temperature = true;
-				}
-			}
-
-			if ( $this->temperature_called && ! $supports_temperature ) {
-				return 'temperature';
-			}
-
-			// The E2E provider never advertises top_p/top_k, so any use is unsupported.
-			if ( $this->top_p_called ) {
-				return 'top_p';
-			}
-
-			if ( $this->top_k_called ) {
-				return 'top_k';
-			}
-
-			return null;
-		}
-
 		public function generate_text(): string|\WP_Error {
-			$calls = get_option( 'pwai_e2e_ai_calls', array() );
-			$calls = is_array( $calls ) ? $calls : array();
+			$calls   = get_option( 'pwai_e2e_ai_calls', array() );
+			$calls   = is_array( $calls ) ? $calls : array();
 			$calls[] = array(
 				'system'             => $this->system_prompt,
 				'user'               => $this->user_content,
 				'max_tokens'         => $this->max_tokens,
 				'temperature'        => $this->temperature,
-				'top_p'              => $this->top_p,
-				'top_k'              => $this->top_k,
 				'temperature_called' => $this->temperature_called,
 				'provider'           => $this->provider,
 				'model'              => $this->model,
@@ -312,33 +223,19 @@ namespace {
 			);
 			update_option( 'pwai_e2e_ai_calls', $calls, false );
 
-			// Faithfully reproduce the provider contract: a model that does not
-			// advertise a sampling option rejects it with HTTP 400, exactly like
-			// Claude Opus 4.7/4.8 and Fable 5 do for `temperature`.
-			$unsupported = $this->unsupported_sampling_parameter();
-			if ( null !== $unsupported ) {
-				return new \WP_Error(
-					'pwai_e2e_unsupported_parameter',
-					sprintf( '%s is deprecated for this model', $unsupported ),
-					array( 'status' => 400 )
-				);
+			if ( 'pwai-e2e' === $this->provider && 'e2e-no-sampling' === $this->model && ( $this->temperature_called || $this->top_p_called || $this->top_k_called ) ) {
+				return new \WP_Error( 'pwai_e2e_unsupported_parameter', 'sampling parameter is deprecated for this model', array( 'status' => 400 ) );
 			}
 
 			$responses = get_option( 'pwai_e2e_ai_responses', array() );
-			$responses = is_array( $responses ) ? $responses : array();
-
-			if ( array() !== $responses ) {
+			if ( is_array( $responses ) && array() !== $responses ) {
 				$response = array_shift( $responses );
 				update_option( 'pwai_e2e_ai_responses', $responses, false );
 
-				return is_scalar( $response ) ? (string) $response : wp_json_encode( $response );
+				return is_scalar( $response ) ? (string) $response : (string) wp_json_encode( $response );
 			}
 
-			return wp_json_encode(
-				array(
-					'value' => 'Generated E2E value',
-				)
-			);
+			return (string) wp_json_encode( array( 'value' => 'Generated E2E value' ) );
 		}
 	}
 
@@ -355,48 +252,46 @@ namespace {
 	add_action(
 		'rest_api_init',
 		static function (): void {
+			$admin = static fn(): bool => current_user_can( 'manage_options' );
+
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/reset',
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static function (): WP_REST_Response {
-						foreach ( array( 'pwai_settings', 'pwai_url_content', 'pwai_e2e_ai_responses', 'pwai_e2e_ai_calls', 'pwai_e2e_pwmlang_provider' ) as $option ) {
+						global $wpdb;
+
+						foreach ( array( 'pwai_settings', 'pwai_url_content', 'pwai_e2e_ai_responses', 'pwai_e2e_ai_calls' ) as $option ) {
 							delete_option( $option );
 						}
-
-						foreach ( array( 'en', 'de' ) as $lang ) {
-							foreach ( array( 'audience', 'identity', 'brand_voice', 'key_terms', 'offerings', 'anti_voice', 'example_urls' ) as $field ) {
+						foreach ( array( 'en', 'de', 'xx' ) as $lang ) {
+							foreach ( Settings_Repository::MULTILINGUAL_FIELDS as $field ) {
 								delete_option( "options_{$field}_{$lang}" );
 							}
 							delete_option( "pwai_url_content_{$lang}" );
 						}
 
-						$post_ids = get_posts(
-							array(
-								'post_type'        => 'post',
-								'post_status'      => 'any',
-								'fields'           => 'ids',
-								'numberposts'      => -1,
-								'suppress_filters' => true,
-							)
-						);
-						foreach ( $post_ids as $post_id ) {
+						// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- E2E test-only full reset.
+						$post_ids = $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ( 'post', 'page', 'attachment' )" );
+						foreach ( (array) $post_ids as $post_id ) {
 							wp_delete_post( (int) $post_id, true );
 						}
 
-						return new WP_REST_Response( array( 'success' => true ) );
+						wp_cache_flush();
+
+						return new WP_REST_Response( array( 'reset' => true ) );
 					},
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/ai-responses',
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response {
 						$responses = $request->get_param( 'responses' );
 						update_option( 'pwai_e2e_ai_responses', is_array( $responses ) ? array_values( $responses ) : array(), false );
@@ -404,35 +299,27 @@ namespace {
 
 						return new WP_REST_Response( array( 'success' => true ) );
 					},
-					'args'                => array(
-						'responses' => array(
-							'type'     => 'array',
-							'required' => true,
-						),
-					),
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/ai-calls',
 				array(
 					'methods'             => WP_REST_Server::READABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static fn(): WP_REST_Response => new WP_REST_Response(
-						array(
-							'calls' => get_option( 'pwai_e2e_ai_calls', array() ),
-						)
+						array( 'calls' => get_option( 'pwai_e2e_ai_calls', array() ) )
 					),
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/settings',
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response {
 						$settings = $request->get_param( 'settings' );
 						if ( is_object( $settings ) ) {
@@ -442,130 +329,112 @@ namespace {
 
 						return new WP_REST_Response( array( 'success' => true ) );
 					},
-					'args'                => array(
-						'settings' => array(
-							'type'     => 'object',
-							'required' => true,
-						),
-					),
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/options',
 				array(
 					'methods'             => WP_REST_Server::READABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response {
-						$keys    = $request->get_param( 'keys' );
-						$keys    = is_array( $keys ) ? $keys : array();
 						$options = array();
-
-						foreach ( $keys as $key ) {
+						foreach ( (array) $request->get_param( 'keys' ) as $key ) {
 							$key = sanitize_key( (string) $key );
-
-							if ( '' === $key ) {
-								continue;
+							if ( '' !== $key ) {
+								$options[ $key ] = get_option( $key, null );
 							}
-
-							$options[ $key ] = get_option( $key, null );
 						}
 
 						return new WP_REST_Response( array( 'options' => $options ) );
 					},
-					'args'                => array(
-						'keys' => array(
-							'type'     => 'array',
-							'required' => true,
-						),
-					),
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
-				'/plugins/(?P<action>activate|deactivate|status)',
+				'pwai-test/v1',
+				'/plugins/activate',
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
 					'permission_callback' => static fn(): bool => current_user_can( 'activate_plugins' ),
-					'callback'            => 'pwai_e2e_plugin_action',
-					'args'                => array(
-						'action' => array(
-							'type'     => 'string',
-							'required' => true,
-						),
-						'plugin' => array(
-							'type'     => 'string',
-							'required' => true,
-						),
-					),
+					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+						require_once ABSPATH . 'wp-admin/includes/plugin.php';
+						$plugin = sanitize_text_field( (string) $request->get_param( 'plugin' ) );
+						if ( ! file_exists( WP_PLUGIN_DIR . '/' . $plugin ) ) {
+							return new WP_Error( 'pwai_e2e_plugin_missing', 'Plugin file does not exist.', array( 'status' => 404 ) );
+						}
+						if ( ! is_plugin_active( $plugin ) ) {
+							$result = activate_plugin( $plugin );
+							if ( is_wp_error( $result ) ) {
+								return $result;
+							}
+						}
+
+						return new WP_REST_Response( array( 'plugin' => $plugin, 'status' => 'active' ) );
+					},
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
-				'/polylang/languages',
-				array(
-					'methods'             => WP_REST_Server::CREATABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
-					'callback'            => 'pwai_e2e_create_polylang_languages',
-					'args'                => array(
-						'languages' => array(
-							'type'     => 'array',
-							'required' => true,
-						),
-					),
-				)
-			);
-
-			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/multilingual/status',
 				array(
 					'methods'             => WP_REST_Server::READABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
-					'callback'            => 'pwai_e2e_multilingual_status',
+					'permission_callback' => $admin,
+					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response {
+						$bridge  = Plugin::instance()->get_service( 'multilingual' );
+						$bridge  = $bridge instanceof Multilingual_Bridge ? $bridge : new Multilingual_Bridge( new Settings_Repository() );
+						$post_id = absint( $request->get_param( 'post_id' ) );
+
+						return new WP_REST_Response(
+							array(
+								'provider'          => $bridge->get_provider(),
+								'languages'         => $bridge->get_languages(),
+								'current_language'  => $bridge->get_current_language(),
+								'default_language'  => $bridge->get_default_language(),
+								'post_language'     => $bridge->get_post_language( $post_id ),
+								'post_translations' => $post_id > 0 && function_exists( 'pwmlang_get_post_translations' ) ? pwmlang_get_post_translations( $post_id ) : array(),
+								'post_type_mode'    => function_exists( 'pwmlang_get_post_type_mode' ) ? pwmlang_get_post_type_mode( 'post' ) : '',
+								'pwmlang_active'    => function_exists( 'pwmlang_get_languages' ),
+							)
+						);
+					},
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/multilingual/language-home',
 				array(
 					'methods'             => WP_REST_Server::READABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin,
 					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 						$language = sanitize_key( (string) $request->get_param( 'language' ) );
-						if ( function_exists( 'pwmlang_get_language_home_url' ) ) {
-							$url = pwmlang_get_language_home_url( $language );
-						} elseif ( function_exists( 'pll_home_url' ) ) {
-							$url = pll_home_url( $language );
-						} else {
-							$url = '';
-						}
+						$url      = function_exists( 'pwmlang_get_language_home_url' ) ? pwmlang_get_language_home_url( $language ) : '';
 
 						return '' !== $url
 							? new WP_REST_Response( array( 'url' => $url ) )
-							: new WP_Error( 'pwai_e2e_language_home_unavailable', 'The provider language home URL is unavailable.', array( 'status' => 500 ) );
+							: new WP_Error( 'pwai_e2e_language_home_unavailable', 'Language home URL is unavailable.', array( 'status' => 500 ) );
 					},
-					'args'                => array(
-						'language' => array( 'required' => true, 'type' => 'string', 'sanitize_callback' => 'sanitize_key' ),
-					),
 				)
 			);
 
 			register_rest_route(
-				'pwai-e2e/v1',
+				'pwai-test/v1',
 				'/multilingual/post-language',
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
-					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
-					'callback'            => 'pwai_e2e_set_post_language',
-					'args'                => array(
-						'post_id'  => array( 'required' => true, 'type' => 'integer' ),
-						'language' => array( 'required' => true, 'type' => 'string' ),
-					),
+					'permission_callback' => $admin,
+					'callback'            => static function ( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+						if ( ! function_exists( 'pwmlang_set_post_language' ) ) {
+							return new WP_Error( 'pwai_e2e_provider_unavailable', 'PressWOW Multi-Language is not active.', array( 'status' => 500 ) );
+						}
+						$language = sanitize_key( (string) $request->get_param( 'language' ) );
+						$result   = pwmlang_set_post_language( absint( $request->get_param( 'post_id' ) ), $language );
+
+						return is_wp_error( $result ) ? $result : new WP_REST_Response( array( 'language' => $language ) );
+					},
 				)
 			);
 		}
@@ -582,10 +451,8 @@ namespace {
 				wp_send_json_error( array( 'message' => 'Forbidden.' ), 403 );
 			}
 
-			$bridge = \PressWOW\AI\Plugin::instance()->get_service( 'multilingual' );
-			if ( ! $bridge instanceof \PressWOW\AI\Services\Multilingual_Bridge ) {
-				$bridge = new \PressWOW\AI\Services\Multilingual_Bridge( new \PressWOW\AI\Options\Settings_Repository() );
-			}
+			$bridge = Plugin::instance()->get_service( 'multilingual' );
+			$bridge = $bridge instanceof Multilingual_Bridge ? $bridge : new Multilingual_Bridge( new Settings_Repository() );
 			$result = pwai_generate(
 				array(
 					'template_path' => '/plugins/presswow-ai/tests/fixtures/multilingual-ai-context',
@@ -613,160 +480,16 @@ namespace {
 
 	add_filter(
 		'pre_http_request',
-		static function ( mixed $preempt, array $args, string $url ): mixed {
-			if ( 'https://example.org/presswow-ai-real-fetch' !== $url ) {
-				return $preempt;
-			}
-
-			return array(
+		static fn( mixed $preempt, array $args, string $url ): mixed => 'https://example.org/presswow-ai-real-fetch' === $url
+			? array(
 				'headers'  => array(),
 				'body'     => '<html><head><title>Hidden</title></head><body><nav>Menu</nav><main><h1>PressWOW E2E Article</h1><p>Real REST fetch content.</p></main><script>bad()</script></body></html>',
-				'response' => array(
-					'code'    => 200,
-					'message' => 'OK',
-				),
+				'response' => array( 'code' => 200, 'message' => 'OK' ),
 				'cookies'  => array(),
 				'filename' => null,
-			);
-		},
+			)
+			: $preempt,
 		10,
 		3
 	);
-
-	function pwai_e2e_plugin_action( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-		$plugin = sanitize_text_field( (string) $request->get_param( 'plugin' ) );
-		$action = sanitize_key( (string) $request->get_param( 'action' ) );
-
-		require_once ABSPATH . 'wp-admin/includes/plugin.php';
-
-		if ( ! file_exists( WP_PLUGIN_DIR . '/' . $plugin ) ) {
-			return new WP_Error(
-				'pwai_e2e_plugin_missing',
-				'Plugin file does not exist.',
-				array( 'status' => 404 )
-			);
-		}
-
-		if ( 'activate' === $action && ! is_plugin_active( $plugin ) ) {
-			$result = activate_plugin( $plugin );
-			if ( is_wp_error( $result ) ) {
-				return $result;
-			}
-		}
-
-		if ( 'deactivate' === $action && is_plugin_active( $plugin ) ) {
-			deactivate_plugins( $plugin );
-		}
-
-		return new WP_REST_Response(
-			array(
-				'plugin' => $plugin,
-				'status' => is_plugin_active( $plugin ) ? 'active' : 'inactive',
-			)
-		);
-	}
-
-	function pwai_e2e_create_polylang_languages( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-		if ( ! function_exists( 'PLL' ) || ! isset( PLL()->model ) ) {
-			return new WP_Error(
-				'pwai_e2e_polylang_unavailable',
-				'Polylang language model is unavailable.',
-				array( 'status' => 500 )
-			);
-		}
-
-		$languages = $request->get_param( 'languages' );
-		$languages = is_array( $languages ) ? $languages : array();
-		$created   = array();
-
-		foreach ( $languages as $language ) {
-			$language = is_array( $language ) ? $language : array();
-			$slug     = sanitize_key( (string) ( $language['slug'] ?? '' ) );
-
-			if ( '' === $slug ) {
-				continue;
-			}
-
-			if ( PLL()->model->get_language( $slug ) ) {
-				$created[] = $slug;
-				continue;
-			}
-
-			$result = PLL()->model->add_language(
-				array(
-					'locale'         => sanitize_text_field( (string) ( $language['locale'] ?? '' ) ),
-					'name'           => sanitize_text_field( (string) ( $language['name'] ?? $slug ) ),
-					'slug'           => $slug,
-					'flag_code'      => sanitize_key( (string) ( $language['flag_code'] ?? $slug ) ),
-					'no_default_cat' => true,
-				)
-			);
-
-			if ( is_wp_error( $result ) ) {
-				return $result;
-			}
-
-			$created[] = $slug;
-		}
-
-		if ( in_array( 'en', $created, true ) ) {
-			PLL()->model->update_default_lang( 'en' );
-		}
-
-		return new WP_REST_Response( array( 'languages' => $created ) );
-	}
-
-	function pwai_e2e_multilingual_status( WP_REST_Request $request ): WP_REST_Response {
-		$bridge = \PressWOW\AI\Plugin::instance()->get_service( 'multilingual' );
-		if ( ! $bridge instanceof \PressWOW\AI\Services\Multilingual_Bridge ) {
-			$bridge = new \PressWOW\AI\Services\Multilingual_Bridge( new \PressWOW\AI\Options\Settings_Repository() );
-		}
-		$post_id = absint( $request->get_param( 'post_id' ) );
-		$provider = $bridge->get_provider();
-
-		$translations = array();
-		if ( $post_id > 0 ) {
-			if ( 'presswow-multilanguage' === $provider && function_exists( 'pwmlang_get_post_translations' ) ) {
-				$translations = pwmlang_get_post_translations( $post_id );
-			} elseif ( 'polylang' === $provider && function_exists( 'pll_get_post_translations' ) ) {
-				$translations = pll_get_post_translations( $post_id );
-			}
-		}
-
-		return new WP_REST_Response(
-			array(
-				'provider'         => $provider,
-				'configured'       => defined( 'PWAI_E2E_MULTILINGUAL_PROVIDER' ) ? PWAI_E2E_MULTILINGUAL_PROVIDER : '',
-				'languages'        => $bridge->get_languages(),
-				'current_language' => $bridge->get_current_language(),
-				'default_language' => $bridge->get_default_language(),
-				'post_language'    => $bridge->get_post_language( $post_id ),
-				'post_translations'=> $translations,
-				'post_type_mode'   => function_exists( 'pwmlang_get_post_type_mode' ) ? pwmlang_get_post_type_mode( 'post' ) : '',
-				'functions'        => array(
-					'polylang'               => function_exists( 'pll_languages_list' ),
-					'presswow_multilanguage' => function_exists( 'pwmlang_get_languages' ),
-				),
-			)
-		);
-	}
-
-	function pwai_e2e_set_post_language( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-		$post_id  = absint( $request->get_param( 'post_id' ) );
-		$language = sanitize_key( (string) $request->get_param( 'language' ) );
-
-		if ( function_exists( 'pwmlang_set_post_language' ) ) {
-			$result = pwmlang_set_post_language( $post_id, $language );
-		} elseif ( function_exists( 'pll_set_post_language' ) ) {
-			$result = pll_set_post_language( $post_id, $language );
-		} else {
-			return new WP_Error( 'pwai_e2e_provider_unavailable', 'No real multilingual provider is active.', array( 'status' => 500 ) );
-		}
-
-		if ( is_wp_error( $result ) ) {
-			return $result;
-		}
-
-		return new WP_REST_Response( array( 'language' => $language ) );
-	}
 }

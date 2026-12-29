@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit bootstrap="tests/bootstrap-multilingual.php" colors="true">
 	<testsuites>
-		<testsuite name="PressWOW AI Real Multilingual Provider Behavior">
-			<file>tests/phpunit/MultilingualProviderBehaviorTest.php</file>
+		<testsuite name="PressWOW AI Multi-Language-only behavior">
+			<directory>tests/multilingual</directory>
 		</testsuite>
 	</testsuites>
 	<php>

@@ -7,7 +7,8 @@ module.exports = {
 	webServer: useManagedWpEnv
 		? {
 				...baseConfig.webServer,
-				command: 'npm run wp-env -- --config=.wp-env.test.json start --update',
+				command:
+					'pnpm run wp-env --config=.wp-env.test.json start --update',
 				port: 8959,
 			}
 		: undefined,

@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and extract the key terms and language patterns that define this brand's vocabulary.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and extract the key terms and language patterns that define this brand's vocabulary.
 
 Deliver a key terms profile using this structure:
 

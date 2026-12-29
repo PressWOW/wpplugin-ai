@@ -1,88 +1,99 @@
 /**
- * PressWOW AI — Field Button JavaScript.
+ * PressWOW AI — Field Button JavaScript (vanilla ES).
  *
- * Adds a delegated click handler for `.pwai-field-btn` buttons
- * that trigger AI content generation for individual editor fields.
- *
- * Expects `window.pwaiFieldButton` to be set via wp_localize_script.
- *
- * @param {Object} $ jQuery.
  * @package
  */
-( function ( $ ) {
+( () => {
 	'use strict';
 
 	const config = window.pwaiFieldButton || {};
 
-	/**
-	 * Extract a user-facing error message from an AJAX failure.
-	 *
-	 * @param {Object} xhr The jqXHR object.
-	 * @return {string} Error message.
-	 */
-	function getErrorMessage( xhr ) {
-		if ( xhr.responseJSON && xhr.responseJSON.message ) {
-			let message = config.i18n.error + xhr.responseJSON.message;
-			const debugSummary =
-				xhr.responseJSON.data && xhr.responseJSON.data.debug_summary;
+	window.__pwaiFieldButtonController?.abort();
+	const controller = new AbortController();
+	window.__pwaiFieldButtonController = controller;
+	const { signal } = controller;
 
-			if ( debugSummary ) {
-				message += ' (' + debugSummary + ')';
-			}
-
-			return message;
+	const formatError = ( payload, fallback = '' ) => {
+		const prefix = config.i18n?.error || '';
+		if ( ! payload?.message ) {
+			return `${ prefix }${ fallback }`;
 		}
+		const debug = payload.data?.debug_summary;
+		return `${ prefix }${ payload.message }${
+			debug ? ` (${ debug })` : ''
+		}`;
+	};
 
-		return config.i18n.error + xhr.statusText;
-	}
+	async function postJson( endpoint, body, timeoutMs ) {
+		const req = new AbortController();
+		let timer;
 
-	/**
-	 * Show an inline error message after the button.
-	 *
-	 * The error auto-removes after 5 seconds.
-	 *
-	 * @param {Object} $btn    The button element.
-	 * @param {string} message The error text to display.
-	 */
-	function showInlineError( $btn, message ) {
-		$btn.siblings( '.pwai-field-btn-error' ).remove();
-
-		const $error = $(
-			'<span class="notice notice-error inline pwai-field-btn-error" role="alert">'
-		).append( $( '<span>' ).text( message ) );
-
-		$btn.after( $error );
-
-		setTimeout( function () {
-			$error.fadeOut( 300, function () {
-				$error.remove();
+		try {
+			timer = setTimeout( () => req.abort(), timeoutMs );
+			const res = await fetch( `${ config.restUrl }${ endpoint }`, {
+				method: 'POST',
+				headers: {
+					'X-WP-Nonce': config.nonce,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify( body ),
+				signal: req.signal,
 			} );
-		}, 5000 );
+			const payload = await res.json().catch( () => null );
+			if ( ! res.ok ) {
+				const fallback = res.statusText || String( res.status );
+				throw new Error( formatError( payload, fallback ) );
+			}
+			return payload;
+		} catch ( err ) {
+			if ( err instanceof Error && err.name === 'AbortError' ) {
+				throw new Error( formatError( null, 'Request timed out' ) );
+			}
+			throw err;
+		} finally {
+			clearTimeout( timer );
+		}
 	}
 
-	/**
-	 * Handle a field button click.
-	 *
-	 * Reads data attributes from the button, fires a REST API request,
-	 * and populates the target field with the generated value.
-	 *
-	 * @param {Event}  e    The click event.
-	 * @param {Object} $btn The clicked button element.
-	 */
-	function handleClick( e, $btn ) {
-		e.preventDefault();
+	const clearErrors = ( btn ) => {
+		btn.parentElement
+			?.querySelectorAll( ':scope > .pwai-field-btn-error' )
+			.forEach( ( node ) => node.remove() );
+	};
 
-		// Prevent double-click.
-		if ( $btn.prop( 'disabled' ) ) {
+	const showInlineError = ( btn, message ) => {
+		clearErrors( btn );
+		const errorEl = document.createElement( 'span' );
+		errorEl.className = 'notice notice-error inline pwai-field-btn-error';
+		errorEl.setAttribute( 'role', 'alert' );
+		const textEl = document.createElement( 'span' );
+		textEl.textContent = message;
+		errorEl.append( textEl );
+		btn.after( errorEl );
+		setTimeout( () => errorEl.remove(), 5000 );
+	};
+
+	const setSpinning = ( icon, spinning ) => {
+		if ( ! icon ) {
+			return;
+		}
+		icon.classList.toggle( 'dashicons-star-filled', ! spinning );
+		icon.classList.toggle( 'dashicons-update', spinning );
+		icon.classList.toggle( 'pwai-field-btn--spinning', spinning );
+	};
+
+	async function handleClick( event, btn ) {
+		event.preventDefault();
+		if ( btn.disabled ) {
 			return;
 		}
 
-		const postId = parseInt( $btn.attr( 'data-pwai-post-id' ), 10 );
-		const prompt = $btn.attr( 'data-pwai-prompt' ) || '';
-		const template = $btn.attr( 'data-pwai-template' ) || '';
-		const templatePath = $btn.attr( 'data-pwai-template-path' ) || '';
-		const target = $btn.attr( 'data-pwai-target' );
-		const image = parseInt( $btn.attr( 'data-pwai-image' ), 10 ) || 0;
+		const postId = parseInt( btn.dataset.pwaiPostId || '', 10 );
+		const prompt = btn.dataset.pwaiPrompt || '';
+		const template = btn.dataset.pwaiTemplate || '';
+		const templatePath = btn.dataset.pwaiTemplatePath || '';
+		const target = btn.dataset.pwaiTarget || '';
+		const image = parseInt( btn.dataset.pwaiImage || '0', 10 ) || 0;
 
 		if (
 			! postId ||
@@ -92,120 +103,106 @@
 			return;
 		}
 
-		const $icon = $btn.find( '.dashicons' );
+		const icon = btn.querySelector( '.dashicons' );
+		btn.disabled = true;
+		clearErrors( btn );
+		setSpinning( icon, true );
 
-		// Show loading state.
-		$btn.prop( 'disabled', true );
-		$btn.siblings( '.pwai-field-btn-error' ).remove();
-		$icon
-			.removeClass( 'dashicons-star-filled' )
-			.addClass( 'dashicons-update pwai-field-btn--spinning' );
-
-		$.ajax( {
-			url: config.restUrl + 'field-generate',
-			method: 'POST',
-			timeout: 150000,
-			headers: {
-				'X-WP-Nonce': config.nonce,
-				'Content-Type': 'application/json',
-			},
-			data: JSON.stringify( {
-				post_id: postId,
-				prompt,
-				template,
-				template_path: templatePath,
-				image,
-			} ),
-			dataType: 'json',
-		} )
-			.done( function ( response ) {
-				if (
-					response &&
-					response.value !== null &&
-					response.value !== undefined
-				) {
-					const $target = $( target );
-
-					if ( $target.length ) {
-						$target
-							.val( response.value )
-							.trigger( 'change' )
-							.trigger( 'blur' );
+		try {
+			const res = await postJson(
+				'field-generate',
+				{
+					post_id: postId,
+					prompt,
+					template,
+					template_path: templatePath,
+					image,
+				},
+				150000
+			);
+			if ( res?.value !== null && res?.value !== undefined ) {
+				document.querySelectorAll( target ).forEach( ( field ) => {
+					field.value = res.value;
+					for ( const type of [ 'input', 'change', 'blur' ] ) {
+						field.dispatchEvent(
+							new Event( type, { bubbles: true } )
+						);
 					}
-				}
-			} )
-			.fail( function ( xhr ) {
-				showInlineError( $btn, getErrorMessage( xhr ) );
-			} )
-			.always( function () {
-				$btn.prop( 'disabled', false );
-				$icon
-					.removeClass( 'dashicons-update pwai-field-btn--spinning' )
-					.addClass( 'dashicons-star-filled' );
-			} );
+				} );
+			}
+		} catch ( err ) {
+			const msg =
+				err instanceof Error && err.message
+					? err.message
+					: formatError( null );
+			showInlineError( btn, msg );
+		} finally {
+			btn.disabled = false;
+			setSpinning( icon, false );
+		}
 	}
 
-	/**
-	 * Inject the Quick Edit AI button when WordPress opens an inline edit row.
-	 */
-	function initQuickEdit() {
-		const $template = $( '#pwai-quick-edit-button-template' );
-
+	const initQuickEdit = () => {
+		const tpl = document.getElementById(
+			'pwai-quick-edit-button-template'
+		);
 		if (
-			! $template.length ||
-			! window.inlineEditPost ||
-			typeof window.inlineEditPost.edit !== 'function' ||
+			! tpl ||
+			typeof window.inlineEditPost?.edit !== 'function' ||
 			window.inlineEditPost.pwaiWrapped
 		) {
 			return;
 		}
 
 		const origEdit = window.inlineEditPost.edit;
-
 		window.inlineEditPost.edit = function ( id, ...rest ) {
 			origEdit.apply( this, [ id, ...rest ] );
 
-			let postId = id;
-			if ( typeof postId === 'object' ) {
-				postId = this.getId( postId );
-			}
-
-			if ( ! postId ) {
+			const postId = typeof id === 'object' ? this.getId( id ) : id;
+			const row = postId && document.getElementById( `edit-${ postId }` );
+			if ( ! row ) {
 				return;
 			}
 
-			const $editRow = $( '#edit-' + postId );
-			const $titleInput = $editRow
-				.find( 'input[name="post_title"]' )
-				.first();
-
-			if (
-				$titleInput.length &&
-				! $editRow.find( '.pwai-field-btn' ).length
-			) {
-				$titleInput.after( $template.html() );
+			const title = row.querySelector( 'input[name="post_title"]' );
+			if ( title && ! row.querySelector( '.pwai-field-btn' ) ) {
+				title.after(
+					...Array.from( tpl.childNodes, ( n ) =>
+						n.cloneNode( true )
+					)
+				);
 			}
 
-			$editRow
-				.find( '.pwai-field-btn' )
-				.attr( 'data-pwai-post-id', postId );
+			row.querySelectorAll( '.pwai-field-btn' ).forEach( ( btn ) => {
+				btn.setAttribute( 'data-pwai-post-id', String( postId ) );
+			} );
 		};
-
 		window.inlineEditPost.pwaiWrapped = true;
-	}
+	};
 
-	/**
-	 * Initialize delegated click handler on document ready.
-	 */
-	$( document ).ready( function () {
+	const boot = () => {
 		initQuickEdit();
-
 		if ( ! config.restUrl || ! config.nonce ) {
 			return;
 		}
+		document.addEventListener(
+			'click',
+			( event ) => {
+				const btn = event.target?.closest?.( '.pwai-field-btn' );
+				if ( btn ) {
+					handleClick( event, btn );
+				}
+			},
+			{ signal }
+		);
+	};
 
-		$( document ).on( 'click', '.pwai-field-btn', function ( e ) {
-			handleClick( e, $( this ) );
+	if ( document.readyState === 'loading' ) {
+		document.addEventListener( 'DOMContentLoaded', boot, {
+			once: true,
+			signal,
 		} );
-	} );
-} )( window.jQuery );
+	} else {
+		boot();
+	}
+} )();

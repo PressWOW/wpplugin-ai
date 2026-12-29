@@ -14,9 +14,7 @@ namespace PressWOW\AI\Options;
  */
 final class Settings_Repository {
 
-	public const OPTION            = 'pwai_settings';
-	public const MIGRATION_OPTION  = 'pwai_legacy_migrated';
-	public const MIGRATION_VERSION = '1';
+	public const OPTION = 'pwai_settings';
 
 	/** @var array<string, mixed> */
 	public const DEFAULTS = array(
@@ -33,15 +31,10 @@ final class Settings_Repository {
 	);
 
 	/** @var array<int, string> */
-	public const MULTILINGUAL_FIELDS = array(
-		'audience',
-		'identity',
-		'brand_voice',
-		'key_terms',
-		'offerings',
-		'anti_voice',
-		'example_urls',
-	);
+	public const CONTEXT_TEXT_FIELDS = array( 'audience', 'identity', 'brand_voice', 'key_terms', 'offerings', 'anti_voice' );
+
+	/** @var array<int, string> */
+	public const MULTILINGUAL_FIELDS = array( 'audience', 'identity', 'brand_voice', 'key_terms', 'offerings', 'anti_voice', 'example_urls' );
 
 	/** @var array<string, mixed>|null */
 	private ?array $settings_memo = null;
@@ -56,57 +49,13 @@ final class Settings_Repository {
 		add_action( 'added_option', array( $this, 'handle_change' ), 10, 2 );
 		add_action( 'updated_option', array( $this, 'handle_update' ), 10, 3 );
 		add_action( 'deleted_option', array( $this, 'handle_delete' ) );
+		add_action( 'switch_blog', array( $this, 'handle_blog_switch' ) );
 	}
 
-	public function has_stored_settings(): bool {
-		return null !== get_option( self::OPTION, null );
-	}
-
-	public function is_legacy_migrated(): bool {
-		$flag = get_option( self::MIGRATION_OPTION, '' );
-
-		return self::MIGRATION_VERSION === ( is_scalar( $flag ) ? (string) $flag : '' );
-	}
-
-	public function migrate_legacy(): bool {
-		global $wpdb;
-
-		if ( $this->is_legacy_migrated() ) {
-			return false;
-		}
-
-		if ( $this->has_stored_settings() ) {
-			update_option( self::MIGRATION_OPTION, self::MIGRATION_VERSION, true );
-
-			return false;
-		}
-
-		$settings = $this->sanitize( $this->legacy_settings() );
-		do_action( 'add_option', self::OPTION, $settings );
-		$insert_result = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE option_name = VALUES(option_name)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Core options table name.
-				self::OPTION,
-				maybe_serialize( $settings ),
-				'off'
-			)
-		);
-
-		wp_cache_delete( self::OPTION, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-		$stored              = get_option( self::OPTION, null );
-		$this->settings_memo = array_merge( self::DEFAULTS, is_array( $stored ) ? $stored : array() );
-		$added               = 1 === $insert_result;
-
-		if ( $added ) {
-			do_action( 'add_option_' . self::OPTION, self::OPTION, $settings );
-			do_action( 'added_option', self::OPTION, $settings );
-		}
-
-		update_option( self::MIGRATION_OPTION, self::MIGRATION_VERSION, true );
-
-		return $added;
+	public function handle_blog_switch(): void {
+		$this->settings_memo = null;
+		$this->option_memo   = array();
+		$this->missing       = array();
 	}
 
 	/** @return array<string, mixed> */
@@ -120,10 +69,7 @@ final class Settings_Repository {
 	}
 
 	public function get( string $key, mixed $default_value = null ): mixed {
-		$settings      = $this->all();
-		$default_value = $default_value ?? ( self::DEFAULTS[ $key ] ?? null );
-
-		return $settings[ $key ] ?? $default_value;
+		return $this->all()[ $key ] ?? $default_value ?? ( self::DEFAULTS[ $key ] ?? null );
 	}
 
 	public function string( string $key, string $default_value = '' ): string {
@@ -133,9 +79,7 @@ final class Settings_Repository {
 	}
 
 	public function bool( string $key, bool $default_value = false ): bool {
-		$value = $this->get( $key, $default_value );
-
-		return is_bool( $value ) ? $value : ( ( is_int( $value ) || is_string( $value ) ) ? rest_sanitize_boolean( $value ) : $default_value );
+		return self::to_bool( $this->get( $key, $default_value ), $default_value );
 	}
 
 	/**
@@ -154,25 +98,20 @@ final class Settings_Repository {
 		$known = array(
 			'ai_provider'       => sanitize_key( is_scalar( $input['ai_provider'] ?? null ) ? (string) $input['ai_provider'] : '' ),
 			'ai_model'          => sanitize_text_field( is_scalar( $input['ai_model'] ?? null ) ? (string) $input['ai_model'] : '' ),
-			'use_seo_audiences' => $this->sanitize_bool( $input['use_seo_audiences'] ?? false ),
-			'audience'          => sanitize_textarea_field( is_scalar( $input['audience'] ?? null ) ? (string) $input['audience'] : '' ),
-			'identity'          => sanitize_textarea_field( is_scalar( $input['identity'] ?? null ) ? (string) $input['identity'] : '' ),
-			'brand_voice'       => sanitize_textarea_field( is_scalar( $input['brand_voice'] ?? null ) ? (string) $input['brand_voice'] : '' ),
-			'key_terms'         => sanitize_textarea_field( is_scalar( $input['key_terms'] ?? null ) ? (string) $input['key_terms'] : '' ),
-			'offerings'         => sanitize_textarea_field( is_scalar( $input['offerings'] ?? null ) ? (string) $input['offerings'] : '' ),
-			'anti_voice'        => sanitize_textarea_field( is_scalar( $input['anti_voice'] ?? null ) ? (string) $input['anti_voice'] : '' ),
+			'use_seo_audiences' => self::to_bool( $input['use_seo_audiences'] ?? false ),
 			'example_urls'      => $this->sanitize_url_rows( $input['example_urls'] ?? array() ),
 		);
 
-		return array_merge( $this->stored_settings(), $known );
+		foreach ( self::CONTEXT_TEXT_FIELDS as $field ) {
+			$known[ $field ] = sanitize_textarea_field( is_scalar( $input[ $field ] ?? null ) ? (string) $input[ $field ] : '' );
+		}
+
+		$stored = get_option( self::OPTION, array() );
+
+		return array_merge( is_array( $stored ) ? $stored : array(), $known );
 	}
 
-	/**
-	 * Prime all multilingual field and fetched-URL-content options for a set of languages.
-	 *
-	 * @param array<int, string> $languages Language slugs.
-	 * @return void
-	 */
+	/** @param array<int, string> $languages Language slugs. */
 	public function prime_languages( array $languages ): void {
 		$names = array();
 		foreach ( $languages as $language ) {
@@ -189,8 +128,6 @@ final class Settings_Repository {
 	}
 
 	/**
-	 * Prime and return all language values with one database query at most.
-	 *
 	 * @param array<int, string> $languages Language slugs.
 	 * @return array<string, array<string, mixed>>
 	 */
@@ -215,17 +152,9 @@ final class Settings_Repository {
 		return $this->owned_option( $this->language_option_name( $field, $language ), $default_value );
 	}
 
-	/**
-	 * Read a setting for a specific language, falling back to the global setting.
-	 *
-	 * @param string $key      Setting key.
-	 * @param string $language Language slug (empty for global default).
-	 * @return string
-	 */
 	public function get_for_language( string $key, string $language ): string {
 		if ( '' !== $language ) {
 			$stored = $this->language_value( $key, $language, null );
-
 			if ( null !== $stored ) {
 				return is_scalar( $stored ) ? (string) $stored : '';
 			}
@@ -235,9 +164,7 @@ final class Settings_Repository {
 	}
 
 	public function update_language_value( string $field, string $language, mixed $value ): bool {
-		$name = $this->language_option_name( $field, $language );
-
-		return update_option( $name, $value, false );
+		return update_option( $this->language_option_name( $field, $language ), $value, false );
 	}
 
 	/** @return array<string, mixed> */
@@ -252,12 +179,7 @@ final class Settings_Repository {
 		return update_option( $this->content_option_name( $language ), $content, false );
 	}
 
-	/**
-	 * Normalize raw URL rows or strings into unique sanitized URL strings.
-	 *
-	 * @param mixed $raw Raw URL rows or strings.
-	 * @return array<int, string>
-	 */
+	/** @return array<int, string> */
 	public function extract_urls( mixed $raw ): array {
 		if ( ! is_array( $raw ) ) {
 			return array();
@@ -278,13 +200,11 @@ final class Settings_Repository {
 		return array_values( $urls );
 	}
 
-	/**
-	 * Remove stored URL content entries no longer present in the submitted URL list.
-	 *
-	 * @param mixed  $raw_urls Submitted or stored URL rows.
-	 * @param string $language Language slug (empty for neutral storage).
-	 * @return void
-	 */
+	/** @return array<int, array{url: string}> */
+	public function sanitize_url_rows( mixed $raw ): array {
+		return array_map( static fn( string $url ): array => array( 'url' => $url ), $this->extract_urls( $raw ) );
+	}
+
 	public function prune_url_content( mixed $raw_urls, string $language = '' ): void {
 		$stored = $this->url_content( $language );
 		if ( array() === $stored ) {
@@ -297,61 +217,15 @@ final class Settings_Repository {
 		}
 	}
 
-	/**
-	 * Read the old ACF option family in two bounded batches.
-	 *
-	 * @return array<string, mixed>
-	 */
-	public function legacy_settings(): array {
-		$names = array_map( static fn( string $key ): string => "options_{$key}", array_keys( self::DEFAULTS ) );
-		if ( function_exists( 'wp_prime_option_caches' ) ) {
-			wp_prime_option_caches( $names );
-		}
-
-		$head = array();
-		foreach ( $names as $name ) {
-			$value = get_option( $name, null );
-			if ( null !== $value ) {
-				$head[ $name ] = $value;
-			}
-		}
-
-		$raw_count = $head['options_example_urls'] ?? 0;
-		$count     = is_numeric( $raw_count ) ? absint( $raw_count ) : 0;
-		$rows      = array();
-		if ( $count > 0 ) {
-			$row_names = array();
-			for ( $index = 0; $index < $count; ++$index ) {
-				$row_names[] = "options_example_urls_{$index}_url";
-			}
-			if ( function_exists( 'wp_prime_option_caches' ) ) {
-				wp_prime_option_caches( $row_names );
-			}
-			foreach ( $row_names as $row_name ) {
-				$row_value = get_option( $row_name, null );
-				if ( null !== $row_value ) {
-					$rows[ $row_name ] = $row_value;
-				}
-			}
-		}
-
-		$legacy = array();
-		foreach ( self::DEFAULTS as $key => $default_value ) {
-			$legacy[ $key ] = 'example_urls' === $key ? $this->legacy_url_rows( $rows, $count ) : ( $head[ "options_{$key}" ] ?? $default_value );
-		}
-
-		return $legacy;
-	}
-
 	/** @param array<int, string> $names Option names. */
 	public function prime( array $names ): void {
 		$names = array_values( array_unique( array_filter( $names, array( $this, 'is_owned_option' ) ) ) );
 		if ( array() === $names ) {
 			return;
 		}
-		if ( function_exists( 'wp_prime_option_caches' ) ) {
-			wp_prime_option_caches( $names );
-		}
+
+		wp_prime_option_caches( $names );
+
 		foreach ( $names as $name ) {
 			$value = get_option( $name, null );
 			if ( null === $value ) {
@@ -428,45 +302,24 @@ final class Settings_Repository {
 	}
 
 	private function is_owned_option( string $name ): bool {
-		return self::OPTION === $name || 'pwai_url_content' === $name || 1 === preg_match( '/^pwai_url_content_[a-z0-9_-]+$/D', $name ) || 1 === preg_match( '/^options_(audience|identity|brand_voice|key_terms|offerings|anti_voice|example_urls)_[a-z0-9_-]+$/D', $name );
-	}
-
-	/** @return array<string, mixed> */
-	private function stored_settings(): array {
-		$stored = get_option( self::OPTION, array() );
-
-		return is_array( $stored ) ? $stored : array();
-	}
-
-	private function sanitize_bool( mixed $value ): bool {
-		return is_bool( $value ) ? $value : ( ( is_int( $value ) || is_string( $value ) ) ? rest_sanitize_boolean( $value ) : false );
-	}
-
-	/** @return array<int, array{url: string}> */
-	private function sanitize_url_rows( mixed $raw ): array {
-		return array_map(
-			static fn( string $url ): array => array( 'url' => $url ),
-			$this->extract_urls( $raw )
-		);
-	}
-
-	/**
-	 * @param array<string, mixed> $rows Legacy row values.
-	 * @return array<int, array{url: string}>
-	 */
-	private function legacy_url_rows( array $rows, int $count ): array {
-		$urls = array();
-		for ( $index = 0; $index < $count; ++$index ) {
-			$raw = $rows[ "options_example_urls_{$index}_url" ] ?? '';
-			if ( ! is_scalar( $raw ) ) {
-				continue;
-			}
-			$url = esc_url_raw( (string) $raw );
-			if ( '' !== $url ) {
-				$urls[] = array( 'url' => $url );
-			}
+		if ( self::OPTION === $name || 'pwai_url_content' === $name ) {
+			return true;
+		}
+		if ( str_starts_with( $name, 'pwai_url_content_' ) ) {
+			return 1 === preg_match( '/^pwai_url_content_[a-z0-9_-]+$/D', $name );
+		}
+		if ( str_starts_with( $name, 'options_' ) ) {
+			return 1 === preg_match( '/^options_(audience|identity|brand_voice|key_terms|offerings|anti_voice|example_urls)_[a-z0-9_-]+$/D', $name );
 		}
 
-		return $urls;
+		return false;
+	}
+
+	private static function to_bool( mixed $value, bool $fallback = false ): bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+
+		return is_int( $value ) || is_string( $value ) ? rest_sanitize_boolean( $value ) : $fallback;
 	}
 }

@@ -26,10 +26,6 @@
 	cursor: not-allowed;
 }
 
-.pwai-gutenberg-btn.components-button svg {
-	fill: currentcolor;
-}
-
 @keyframes pwai-spin {
 
 	from {

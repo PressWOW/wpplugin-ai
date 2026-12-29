@@ -1,11 +1,7 @@
 ---
 parent: generate-rules
 ---
-Analyze the following website content and extract a brand voice profile. Your output must be a ready-to-use prompt snippet - compact instructions that can be inserted into any system prompt to guide an AI or copywriter in writing for this brand.
-
-<website_content>
-%url_content%
-</website_content>
+Analyze the website content below and extract a brand voice profile. Your output must be a ready-to-use prompt snippet - compact instructions that can be inserted into any system prompt to guide an AI or copywriter in writing for this brand.
 
 Write the voice profile as a single instruction block using this structure:
 

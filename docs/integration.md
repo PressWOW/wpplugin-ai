@@ -26,7 +26,7 @@ Runs the generation pipeline using prompt precedence `template_path`, then `temp
 | `template` | `string` | Registered template slug (builtin or via `pwai_register_templates`) |
 | `prompt` | `string` | Instruction text paired with a named template or passed to a default template |
 | `context` | `array` | Reserved keys: `post_id` and `language`; any other key overrides matching requested placeholders (empty `audience` override does not clear resolved audience) |
-| `target` | `array` | Storage target (`return`, `option` -> sanitized `options_{key}` [`manage_options`, `autoload => false`, legacy ACF options-page naming], `post_meta` [`edit_post`], `user_meta` [`edit_user`]); omit to return text only |
+| `target` | `array` | Storage target (`return`, `option` -> sanitized `$key` directly [`manage_options`, `autoload => false`], `post_meta` [`edit_post`], `user_meta` [`edit_user`]); omit to return text only |
 | `image` | `int` | Optional image attachment ID (prefers `medium` intermediate on disk) |
 
 ### `pwai_get_template_from_path( string $template_path ): PressWOW\AI\Prompts\Prompt_Template|WP_Error`
@@ -35,7 +35,7 @@ Validates and parses an external Markdown template without global registration, 
 
 ### `pwai_render_field_button( array $args ): void`
 
-Renders an admin `.pwai-field-btn` control when Core AI credentials exist. Requires `target` (CSS selector) and one prompt source (`template_path` > `template` > `prompt`); accepts `post_id` (`int|numeric string`) and optional `image` attachment ID.
+Renders an admin `.pwai-field-btn` control when Core AI credentials exist. Requires `target` (CSS selector) and one prompt source (`template_path` > `template` > `prompt`); accepts `post_id` (`int|numeric string`) and optional `image` attachment ID. Populates matching inputs/textareas and dispatches bubbling native `input`, `change`, and `blur` events.
 
 ## Hooks and Filters
 
@@ -62,7 +62,7 @@ All routes use `POST` under namespace `pwai/v1`. Cookie-authenticated browser re
 | `/fetch-urls` | `manage_options` | `urls` (`string[]`), optional `language` | `{ results: { [url]: { text, fetched_at, error } } }` |
 | `/field-generate` | `edit_post` for `post_id`, plus `attachment` type and `read_post` or `edit_post` when `image > 0` | `post_id` (>= 1), `prompt?`, `template?`, `template_path?`, `image?` (>= 0) | `{ value }` |
 
-Error codes include `pwai_invalid_field`, `pwai_polylang_inactive` (retained legacy code meaning neither supported multilingual provider is active), `pwai_invalid_language`, `pwai_missing_prompt`, `pwai_post_not_found`, `pwai_image_not_found`, `pwai_invalid_image_type`, `pwai_json_parse_error`, and `pwai_ai_unavailable`.
+Error codes include `pwai_invalid_field`, `pwai_multilingual_inactive`, `pwai_invalid_language`, `pwai_missing_prompt`, `pwai_post_not_found`, `pwai_image_not_found`, `pwai_invalid_image_type`, `pwai_json_parse_error`, and `pwai_ai_unavailable`.
 
 ## WordPress Abilities API
 
@@ -75,6 +75,6 @@ Registered under category `presswow-ai` (`wp_abilities_api_categories_init` / `w
 
 ## Multilingual Runtime and Settings Storage
 
-PressWOW AI selects one provider at runtime: PressWOW Multi-Language (`pwmlang_get_languages()`, `pwmlang_get_current_language()`, `pwmlang_get_default_language()`, `pwmlang_get_post_language()`) first, Polylang (`pll_languages_list()`, `pll_current_language()`, `pll_default_language()`, `pll_get_post_language()` with parent-post fallback for attachments) second, and unsuffixed neutral options last. Linked and integrated Multi-Language modes share language settings without creating translation siblings.
+PressWOW AI selects PressWOW Multi-Language (`pwmlang_get_languages()`, `pwmlang_get_current_language()`, `pwmlang_get_default_language()`, `pwmlang_get_post_language()`) when active, or falls back to unsuffixed neutral options. Linked and integrated Multi-Language modes share language settings without creating translation siblings.
 
 Option names `pwai_settings`, `options_{field}_{language}`, and `pwai_url_content*` are internal storage: `Settings_Repository` preserves unknown keys, but external code must use the PHP helpers, filters, REST routes, or Abilities API rather than reading options directly.
