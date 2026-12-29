@@ -16,19 +16,23 @@ Plugin-specific tooling and test design decisions:
 - `tests/phpunit` covers `AbilitiesIntegrationTest` and `RestIntegrationTest` (including capability, ownership, `pwai_multilingual_inactive`, and real attachment image checks), `InfrastructureIntegrationTest` (lazy service instantiation, `Plugin::init()` idempotency, `uninstall.php` DB cleanup, `PressWOW AI` menu label, inline-free `Quick_Edit` template, zero jQuery dependencies), `ContentFetcherIntegrationTest` (`redirection => 0`, `reject_unsafe_urls => true`, `try/finally` hook removal, bracketed IPv6 and RFC1918/AAAA checks, single DNS lookup per URL via namespaced DNS doubles in `tests/support/curl-spy.php`, 15k truncation), `SettingsRepositoryIntegrationTest` (`wp_prime_option_caches()` + sentinel `null` fallback, `switch_blog` cache invalidation, batched URL content priming), `SettingsIntegrationTest` (single `save_multilang_fields` execution, nonce/capability/superglobal guards, SEO audience XML), `FieldButtonIntegrationTest`, `PromptIntegrationTest`, and `AiPipelineIntegrationTest` (`writing-rules` composition, external path containment, retries, direct `$option_key` targets, `wp_slash()`, multimodal image attachment, and lazy `local` debug metadata).
 - `tests/e2e` shares `tests/e2e/helpers.js` (`pageerror` + failed-asset/5xx guards across every spec, `beforeAll` activation, and fast `POST /pwai-test/v1/reset` resets in `beforeEach`) across `admin-settings.spec.js` (settings UI, Quick Edit click/save/reload, Gutenberg `FieldButton` click) and `multilingual-behavior.spec.js` (linked and integrated PressWOW Multi-Language browser flows).
 
-## Multilingual Verification (PressWOW Multi-Language)
+## Multilingual Provider Feature Matrix
 
-`tests/multilingual/MultiLanguageBehaviorIntegrationTest.php` (run via `phpunit-multilanguage.xml.dist` and `tests/bootstrap-multilingual.php`) and `tests/e2e/multilingual-behavior.spec.js` verify PressWOW AI against a real PressWOW Multi-Language checkout:
+| Feature / scenario | Shared or provider-specific | PressWOW Multi-Language only |
+| --- | --- | --- |
+| Provider exclusivity assertion | Shared | Required |
+| Normalized language records, names, flags, current language, and default language | Shared | Required |
+| Provider-defined non-default request context selects matching AI settings | Shared | Required |
+| Per-language AI context fields and explicitly cleared translations | Shared | Required |
+| Per-language example URLs and fetched URL content | Shared | Required |
+| Copy settings, example URLs, and fetched content, including clearing an empty source | Shared | Required |
+| Assigned post language selects matching AI context and generated URL content | Shared | Required |
+| Attachment language resolution selects matching AI context | Shared | Required |
+| Default post language selects default AI context | Shared | Required |
+| Unknown language rejection before AI calls, fetches, or writes | Shared | Required |
+| Integrated mode uses language settings without creating translation siblings | Provider-specific (PressWOW Multi-Language) | Required |
 
-- Normalized language records, names, flags, current language, and default language.
-- Provider-defined non-default request context selects matching AI settings.
-- Per-language AI context fields, explicitly cleared translations, example URLs, and fetched URL content.
-- Copy settings, example URLs, and fetched content between languages, including clearing an empty source.
-- Assigned post language, attachment language, and default post language selection.
-- Unknown language rejection before AI calls, fetches, or writes.
-- Integrated mode uses language settings without creating translation siblings.
-
-`tests/.presswow-multilanguage-consumer` enables the shared multilingual matrix runner (`bin/run-multilingual-provider-matrix.sh` and `bin/run-multilingual-wp-env-adapter.sh`). Set `PWMLANG_PLUGIN_PATH` locally if PressWOW Multi-Language is outside the sibling checkout; CI uses `PWMLANG_TEST_REF` and `PW_GITHUB_TOKEN`. No custom frontend theme is required because E2E coverage is admin-only.
+`tests/multilingual/MultiLanguageBehaviorIntegrationTest.php` (run via `phpunit-multilanguage.xml.dist` and `tests/bootstrap-multilingual.php`) and `tests/e2e/multilingual-behavior.spec.js` verify PressWOW AI against a real PressWOW Multi-Language checkout. `tests/.presswow-multilanguage-consumer` enables the shared multilingual matrix runner (`bin/run-multilingual-provider-matrix.sh` and `bin/run-multilingual-wp-env-adapter.sh`). Set `PWMLANG_PLUGIN_PATH` locally if PressWOW Multi-Language is outside the sibling checkout; CI uses `PWMLANG_TEST_REF` and `PW_GITHUB_TOKEN`. No custom frontend theme is required because E2E coverage is admin-only.
 
 ## wp-env Ports and Locking
 
